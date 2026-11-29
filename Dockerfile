@@ -94,9 +94,15 @@ p = os.path.dirname(lst_ai.__file__); download_data(path=p); \
 assert os.listdir(os.path.join(p, 'model')), 'LST-AI model weights missing'; \
 assert os.listdir(os.path.join(p, 'atlas')), 'MNI atlas missing'; \
 print('LST-AI weights:', sorted(os.listdir(os.path.join(p, 'model'))))" \
+ && for attempt in 1 2 3 4 5; do \
+        /opt/lst-venv/bin/python -c "from brainles_hd_bet.utils import maybe_download_parameters; [maybe_download_parameters(f) for f in range(5)]" \
+        && break; \
+        if [ "$attempt" = 5 ]; then echo "HD-BET parameter download failed after 5 attempts" >&2; exit 1; fi; \
+        echo "HD-BET download attempt $attempt failed (Zenodo cut the transfer); retrying in $((attempt * 20))s"; \
+        sleep $((attempt * 20)); \
+    done \
  && /opt/lst-venv/bin/python -c "\
-import os; from brainles_hd_bet.utils import maybe_download_parameters, get_params_fname; \
-[maybe_download_parameters(f) for f in range(5)]; \
+import os; from brainles_hd_bet.utils import get_params_fname; \
 missing = [f for f in range(5) if not os.path.isfile(get_params_fname(f))]; \
 assert not missing, f'HD-BET params missing for folds: {missing}'; \
 print('HD-BET params:', [os.path.basename(get_params_fname(f)) for f in range(5)])" \

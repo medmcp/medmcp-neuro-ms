@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Image: the HD-BET download is retried up to five times. Before, one cut-off transfer from Zenodo failed the whole build (main has been red since 24 Nov).
+- `segment_ms_lesions` accepts `device="cuda"` / `"cuda:N"` and refuses unknown names at once. Before, `"cuda"` reached LST-AI as `cuda:cuda` and failed only after registration and skull stripping.
+
 ### Added
 
 - Every tool declares its effect (read-only, writes new files, destructive) for MedMCP's approval card.

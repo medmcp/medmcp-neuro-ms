@@ -62,11 +62,25 @@ def resolve_device(device: str) -> str:
     """Map a requested device to an LST-AI device token.
 
     LST-AI takes a GPU id ('0', '1', …) or 'cpu'. 'auto' picks the first GPU when one
-    is visible, else 'cpu'.
+    is visible, else 'cpu'. 'cuda' / 'gpu' mean the first GPU and 'cuda:N' GPU N, as in
+    the other stacks; LST-AI itself would turn 'cuda' into 'cuda:cuda' and fail only after
+    registration and skull stripping.
+
+    Raises:
+        ValueError: Anything else, before any work starts.
     """
-    if device != "auto":
-        return device
-    return "0" if gpu_present() else "cpu"
+    value = str(device).strip().lower()
+    if value == "auto":
+        return "0" if gpu_present() else "cpu"
+    if value in {"cpu", "cuda", "gpu"}:
+        return "cpu" if value == "cpu" else "0"
+    if value.startswith("cuda:"):
+        value = value.removeprefix("cuda:")
+    if value.isdigit():
+        return value
+    raise ValueError(
+        f"device must be 'auto', 'cpu', 'cuda', 'cuda:N' or a GPU id such as '0'; got {device!r}"
+    )
 
 
 def lst_subprocess_env() -> dict[str, str]:
