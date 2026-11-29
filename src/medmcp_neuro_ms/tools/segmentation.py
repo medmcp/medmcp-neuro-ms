@@ -114,7 +114,8 @@ def segment_ms_lesions(
         t1_path: Absolute path to the T1w image (.nii.gz).
         flair_path: Absolute path to the FLAIR image (.nii.gz), co-registered to the T1w.
         output_dir: Directory for outputs. Defaults to flair_path's directory.
-        device: 'auto' (default; GPU if present, else CPU), a GPU id ('0', '1', …), or 'cpu'.
+        device: 'auto' (default; GPU if present, else CPU), 'cuda' / 'cuda:N', a GPU id
+            ('0', '1', …), or 'cpu'.
         already_stripped: Set True only if BOTH inputs are already skull-stripped
             (skips HD-BET). A mix of stripped/non-stripped is not supported.
         annotate: Annotate lesions by region (default True). False = binary mask only.

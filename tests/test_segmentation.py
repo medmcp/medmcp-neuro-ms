@@ -195,3 +195,22 @@ def test_failure_when_no_output(tmp_path: Path) -> None:
         pytest.raises(RuntimeError, match="LST-AI failed"),
     ):
         segment_ms_lesions(t1, flair, output_dir=tmp_path / "out", device="cpu")
+
+
+@pytest.mark.parametrize(
+    ("requested", "token"),
+    [("cuda", "0"), ("GPU", "0"), ("cuda:1", "1"), ("2", "2"), ("cpu", "cpu")],
+)
+def test_device_names_map_to_lst_tokens(requested: str, token: str) -> None:
+    """'cuda' must not reach LST-AI as is: it would become 'cuda:cuda' and fail late."""
+    from medmcp_neuro_ms.tools._neuro_ms import resolve_device
+
+    assert resolve_device(requested) == token
+
+
+def test_unknown_device_is_refused_before_work() -> None:
+    """An unknown device name fails at once, not after the preprocessing."""
+    from medmcp_neuro_ms.tools._neuro_ms import resolve_device
+
+    with pytest.raises(ValueError, match="device must be"):
+        resolve_device("tpu")
