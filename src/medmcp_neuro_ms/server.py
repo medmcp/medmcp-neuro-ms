@@ -4,10 +4,15 @@ from importlib.resources import files as _pkg_files
 
 from mcp.server.fastmcp import FastMCP
 
+from medmcp_neuro_ms import __version__
 from medmcp_neuro_ms.effects import tool_effect
 from medmcp_neuro_ms.tools.segmentation import list_ms_lesion_regions, segment_ms_lesions
 
 mcp = FastMCP("medmcp-neuro-ms")
+
+# Report this stack's own version in the MCP handshake (serverInfo.version). FastMCP
+# takes no version argument and otherwise reports the mcp library's version.
+mcp._mcp_server.version = __version__  # pyright: ignore[reportPrivateUsage]
 
 # Writes <flair stem>_seg-lst / _lesion_stats (+ annotated map and stats) into output_dir.
 mcp.add_tool(segment_ms_lesions, **tool_effect("writes_new"))
