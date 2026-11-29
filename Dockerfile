@@ -25,6 +25,15 @@ FROM ${BASE_IMAGE} AS runtime
 # on CPU (the arm64 reality today) can push a run well past the old 1800s budget.
 LABEL org.medmcp.stack='{"name": "medmcp-neuro-ms", "gpu": true, "tool_timeout_sec": 3600, "skills_path": "/app/src/medmcp_neuro_ms/skills"}'
 
+# What this image is: the stack version (pyproject's, passed in by the image workflow)
+# and the commit it was built from, as the standard OCI labels. A local build without
+# the build args says so instead of claiming a version.
+ARG STACK_VERSION=0.0.0+local
+ARG VCS_REF=unknown
+LABEL org.opencontainers.image.version="${STACK_VERSION}" \
+      org.opencontainers.image.revision="${VCS_REF}" \
+      org.opencontainers.image.source="https://github.com/medmcp/medmcp-neuro-ms"
+
 # libgomp1: OpenMP runtime for torch/scipy/greedy. No git needed — LST-AI installs
 # from PyPI and fetches FastSurfer as a release tarball itself.
 RUN apt-get update && apt-get install -y --no-install-recommends \
