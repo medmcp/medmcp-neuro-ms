@@ -1,6 +1,6 @@
 # medmcp-neuro-ms
 
-Multiple-sclerosis lesion segmentation for the [medmcp](https://github.com/medmcp) ecosystem. Exposes an **MCP (Model Context Protocol) server** over stdio that an LLM agent can invoke to segment MS white-matter lesions and quantify lesion load from a T1w + FLAIR pair. Wraps [LST-AI](https://github.com/CompImg/LST-AI).
+Multiple-sclerosis lesion segmentation for the [medmcp](https://github.com/medmcp) ecosystem. Exposes an **MCP (Model Context Protocol) server** over stdio that an LLM agent can invoke to segment MS white-matter lesions and quantify lesion load from a T1w + FLAIR pair or from a FLAIR alone. Wraps [LST-AI](https://github.com/CompImg/LST-AI) (T1w + FLAIR) and [FLAMeS](https://huggingface.co/FrancescoLR/FLAMeS-model) (FLAIR only).
 
 <p align="center">
   <a href="https://medmcp.ai"><b>medmcp.ai</b></a> ·
@@ -12,8 +12,8 @@ Multiple-sclerosis lesion segmentation for the [medmcp](https://github.com/medmc
 
 > [!WARNING]
 > MedMCP and its ecosystem are research software under active development and are
-> **not licensed for clinical use**. LST-AI is a research-only tool for MS lesion
-> segmentation; its output is an estimate, not a clinical finding.
+> **not licensed for clinical use**. LST-AI and FLAMeS are research-only tools for MS
+> lesion segmentation; their output is an estimate, not a clinical finding.
 
 ---
 
@@ -22,6 +22,7 @@ Multiple-sclerosis lesion segmentation for the [medmcp](https://github.com/medmc
 | Tool name | Description | Inputs | Outputs |
 |---|---|---|---|
 | `segment_ms_lesions` | Segment MS white-matter lesions on a co-registered T1w + FLAIR pair and quantify lesion load | `t1_path: Path`, `flair_path: Path`, `output_dir: Path?`, `device: "auto"\|GPU id\|"cpu"`, `already_stripped: bool`, `annotate: bool`, `threads: int` | Binary lesion mask in FLAIR space, a McDonald-region-annotated map, per-lesion stats CSVs, `total_lesion_volume_mm3`, `lesion_count`, `region_volumes_mm3`, and the resolved device |
+| `segment_ms_lesions_flair` | Segment MS lesions on a FLAIR alone with FLAMeS (nnU-Net v2) | `flair_path: Path`, `output_dir: Path?`, `skull_strip: bool`, `device: "auto"\|"cuda[:N]"\|GPU id\|"cpu"` | Binary lesion mask in FLAIR space, a stats CSV, `lesion_count`, `total_lesion_volume_mm3` / `_ml`, the HD-BET-stripped FLAIR and brain volume (when `skull_strip`), `warnings` (an implausible brain volume = a failed strip), the resolved device, and the model revision and licence. Never overwrites existing outputs |
 | `list_ms_lesion_regions` | List the McDonald-criteria lesion regions LST-AI annotates | — | 4 regions |
 
 ## Pipeline
@@ -38,6 +39,38 @@ T1+FLAIR method and no other contrast can substitute.
 - **Skull stripping** is done internally by HD-BET; set `already_stripped=True` only
   when **both** inputs are already skull-stripped.
 
+`segment_ms_lesions_flair` needs only a FLAIR: HD-BET skull stripping (skip it with
+`skull_strip=False` for an already stripped FLAIR) → the FLAMeS nnU-Net v2 ensemble
+(`Dataset004_WML`, trainer `nnUNetTrainer_8000epochs`, plans `nnUNetPlans`, config
+`3d_fullres`, folds 0–4, `checkpoint_final.pth`, mirroring TTA — the settings of the
+authors' reference app) → lesion count (3D 26-connectivity, as in the FLAMeS paper) and
+volume. The FLAMeS authors skull-strip with SynthStrip `--no-csf`; this stack uses the
+HD-BET it already ships, so masks near the brain surface can differ from theirs.
+HD-BET can fail on thick-slice 2D FLAIR (it kept 164 mL of brain on a 3 mm raw MSLesSeg
+scan); the tool reports the stripped brain volume and warns when it is outside
+700–2200 mL, since lesions outside the kept region are then missing.
+
+#### FLAMeS weights: fetched on first use, not in the image
+
+The FLAMeS weights are **CC BY-NC 4.0** (non-commercial), so they are not baked into
+this Apache-2.0 image. On first use the tool reads them from
+`<workspace>/.medmcp/models/flames/<revision>/` (override: `$MEDMCP_FLAMES_DIR`):
+
+- pinned to revision `ea055aec0f55` of `FrancescoLR/FLAMeS-model`, archive
+  `Dataset004_WML.zip`, sha256 `943f49d4997fc752322f0892b4aa6dcfce64f99a8a8c445d38785f54af09c277`
+  (2,351,319,537 bytes);
+- the archive must match that hash before anything is unpacked; only the five
+  `checkpoint_final.pth` files and the plans/dataset JSON are unpacked (about 1.25 GB) and
+  the archive is then removed. Each call re-hashes the unpacked files against the record
+  written at unpacking;
+- the checkpoints are Python pickles that nnU-Net loads with `torch.load(weights_only=False)`.
+  The hash pin means "the exact bytes the authors published at that revision" — it does
+  not make a pickle safe in itself, so do not swap in other weights;
+- inside MedMCP the stack runs with `--network none`, so the download normally cannot
+  happen there: the first call answers with the URL, the hash and the path to put the
+  archive at, and the next call verifies and unpacks it. Outside a container the tool
+  downloads it itself.
+
 The annotated map assigns each lesion to one of the four McDonald-criteria regions —
 `Periventricular`, `Juxtacortical`, `Subcortical`, `Infratentorial` — which are the
 rows of the annotated stats CSV (volumes in mm³).
@@ -48,7 +81,7 @@ Skills are SKILL.md files the agent loads on demand to follow multi-step workflo
 
 | Skill name | Description |
 |---|---|
-| `ms-lesion-segmentation` | Workflow for MS lesion segmentation and lesion-load quantification. Covers identifying the T1w and FLAIR by contrast, when LST-AI cannot run (a single contrast is not enough), device selection, and reading total and per-region lesion volumes out of the stats CSVs in mm³. |
+| `ms-lesion-segmentation` | Workflow for MS lesion segmentation and lesion-load quantification. Routes T1w + FLAIR to LST-AI and a FLAIR alone to FLAMeS, covers identifying the contrasts, the FLAMeS weights on first use and their licence, device selection, and reading total and per-region lesion volumes. |
 
 ---
 
@@ -59,11 +92,13 @@ Skills are SKILL.md files the agent loads on demand to follow multi-step workflo
 | LST-AI (`lst-ai`, pinned `2.0.0rc1`) | `segment_ms_lesions` | [upstream](https://github.com/CompImg/LST-AI); `.pt` ensemble + MNI atlas from the `v2.0.0-data` release, baked into the image | [MIT](https://github.com/CompImg/LST-AI/blob/main/LICENSE) |
 | greedy (`picsl-greedy`) | registration to MNI | [upstream](https://github.com/pyushkevich/greedy), dependency | Apache-2.0 |
 | HD-BET (`brainles_hd_bet`) | skull stripping | [upstream](https://github.com/BrainLesion/HD-BET); all 5 parameter folds baked | AGPL-3.0 |
+| nnU-Net v2 (`nnunetv2`, pinned `2.8.1`) | `segment_ms_lesions_flair` | [upstream](https://github.com/MIC-DKFZ/nnUNet), installed into the LST-AI venv (shares its torch) | Apache-2.0 |
+| FLAMeS weights (`Dataset004_WML`) | `segment_ms_lesions_flair` | [Hugging Face](https://huggingface.co/FrancescoLR/FLAMeS-model), **not baked**: fetched into the workspace on first use, pinned revision + sha256 | [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) |
 | FastSurfer `v2.5.4` | region annotation (seg-only FastSurferVINN) | [upstream](https://github.com/Deep-MI/FastSurfer), installed by LST-AI; VINN checkpoints baked | [Apache-2.0](https://github.com/Deep-MI/FastSurfer/blob/dev/LICENSE) |
 
-Everything the pipeline can touch is fetched **and asserted** at build time (and
-re-checked offline in CI), so the stack runs with `--network none` and never starts a
-job whose weights are missing.
+Everything LST-AI can touch is fetched **and asserted** at build time (and re-checked
+offline in CI), so `segment_ms_lesions` runs with `--network none` and never starts a job
+whose weights are missing. The FLAMeS weights are the one exception (see above).
 
 ### Citation
 
@@ -72,6 +107,14 @@ Results produced with this stack should cite the underlying work, not this packa
 - **LST-AI** — Wiltgen T, McGinnis J, Schlaeger S, et al. LST-AI: A deep learning
   ensemble for accurate MS lesion segmentation. *NeuroImage: Clinical* 42:103611
   (2024). [doi:10.1016/j.nicl.2024.103611](https://doi.org/10.1016/j.nicl.2024.103611)
+- **FLAMeS** — Dereskewicz E, La Rosa F, dos Santos Silva J, et al. A Novel
+  Convolutional Neural Network for Automated Multiple Sclerosis Brain Lesion
+  Segmentation. *Journal of Neuroimaging* 35(5):e70085 (2025).
+  [doi:10.1111/jon.70085](https://doi.org/10.1111/jon.70085)
+- **nnU-Net** (for FLAMeS) — Isensee F, Jaeger PF, Kohl SAA, Petersen J, Maier-Hein KH.
+  nnU-Net: a self-configuring method for deep learning-based biomedical image
+  segmentation. *Nature Methods* 18(2):203–211 (2021).
+  [doi:10.1038/s41592-020-01008-z](https://doi.org/10.1038/s41592-020-01008-z)
 - **HD-BET** — Isensee F, et al. Automated brain extraction of multisequence MRI using
   artificial neural networks. *Human Brain Mapping* 40(17):4952–4964 (2019).
   [doi:10.1002/hbm.24750](https://doi.org/10.1002/hbm.24750)
@@ -100,8 +143,10 @@ Full third-party attribution belongs in [`NOTICE`](NOTICE).
 - This is a GPU stack (`org.medmcp.stack` → `"gpu": true`); the core launches it with
   `--device nvidia.com/gpu=all` (CDI). Images are published for **linux/amd64 and
   linux/arm64** (multi-arch manifest).
-- **Runs fully offline.** Every model is baked into the image and nothing is
-  downloaded at run time.
+- `segment_ms_lesions_flair`: about 30 s per scan on a GPU (DGX Spark, GB10), HD-BET
+  included; the FLAMeS weights take about 1.25 GB in the workspace.
+- **Runs offline.** Every LST-AI, HD-BET and FastSurfer model is baked into the image and
+  nothing is downloaded at run time; the FLAMeS weights are placed in the workspace once.
 
 ---
 

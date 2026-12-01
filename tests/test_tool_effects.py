@@ -17,6 +17,7 @@ from medmcp_neuro_ms.server import mcp
 EXPECTED: dict[str, Effect] = {
     "segment_ms_lesions": "writes_new",
     "list_ms_lesion_regions": "read_only",
+    "segment_ms_lesions_flair": "writes_new",
 }
 
 # effect: (readOnlyHint, destructiveHint)

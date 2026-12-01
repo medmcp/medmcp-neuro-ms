@@ -166,7 +166,7 @@ jobs:
           tags: |
             ghcr.io/medmcp/neuro-ms:${{ github.sha }}-${{ matrix.arch }}
             ghcr.io/medmcp/neuro-ms:${{ steps.ch.outputs.channel }}-${{ matrix.arch }}
-      # Smoke test: the installed package must launch and register both tools.
+      # Smoke test: the installed package must launch and register all three tools.
       # Runs natively on each arch, so an arm64-only import failure is caught here.
       - name: Smoke test (tool registration)
         run: |
@@ -178,6 +178,7 @@ jobs:
           print('registered tools:', names)
           assert 'segment_ms_lesions' in names, names
           assert 'list_ms_lesion_regions' in names, names
+          assert 'segment_ms_lesions_flair' in names, names
           "
       # Weights preflight: every model artifact the pipeline can touch must already
       # be inside the image — LST-AI .pt ensemble, MNI atlas, all 5 HD-BET folds,
@@ -200,6 +201,9 @@ jobs:
           assert home is not None, 'FastSurfer tree missing'
           assert glob.glob(str(home / 'checkpoints' / '*')), 'FastSurfer checkpoint missing'
           print('all weights present: LST-AI model+atlas, HD-BET x5, FastSurfer asegdkt')
+          from nnunetv2.inference.predict_from_raw_data import nnUNetPredictor
+          from nnunetv2.training.nnUNetTrainer.variants.training_length.nnUNetTrainer_Xepochs import nnUNetTrainer_8000epochs
+          print('nnU-Net v2 importable (FLAMeS weights are fetched at run time, not baked)')
           "
       # The OCI version label must be pyproject's version (the workflow passes it in).
       - name: Check version label

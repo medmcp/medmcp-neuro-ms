@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `segment_ms_lesions_flair`: MS lesions from a FLAIR alone with FLAMeS (nnU-Net v2; HD-BET first); weights CC BY-NC 4.0, fetched into the workspace on first use (pinned revision + sha256), not in the image.
 - Releases: pushing `vX.Y.Z` checks the tag against `pyproject.toml` and CHANGELOG, publishes `:X.Y.Z`, `:X.Y` and `:latest` (signed, with a GitHub Release); the image and the MCP handshake report the stack's version. Before, only `:main` existed, `__version__` said 0.0.0 and the server reported the mcp library's version.
 - Every tool declares its effect (read-only, writes new files, destructive) for MedMCP's approval card.
 - Template alignment to the ecosystem standard (as in medmcp-totalsegmentator):

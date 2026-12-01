@@ -7,8 +7,9 @@ This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 Bundled segmentation pipeline and model weights
 ------------------------------------------------------------------------------
 
-medmcp-neuro-ms wraps LST-AI and redistributes the model weights its pipeline
-runs on (baked into the published container image). Each component remains
+medmcp-neuro-ms wraps LST-AI and FLAMeS and redistributes the model weights
+its pipeline runs on (baked into the published container image), except the
+FLAMeS weights, which are fetched into the user's workspace. Each component remains
 under its own license and carries its own citation requirements; if you use the
 results in research, please cite the underlying methods (see the "Citation"
 section of README.md).
@@ -21,6 +22,23 @@ section of README.md).
     Cite: Wiltgen, McGinnis, Schlaeger et al., "LST-AI: A deep learning
     ensemble for accurate MS lesion segmentation", NeuroImage: Clinical 42,
     103611 (2024). doi:10.1016/j.nicl.2024.103611
+
+  - FLAMeS (segment_ms_lesions_flair) — FLAIR-only MS lesion segmentation;
+    an nnU-Net v2 3d_fullres ensemble of five folds.
+    Weights: CC BY-NC 4.0 (https://creativecommons.org/licenses/by-nc/4.0/).
+    https://huggingface.co/FrancescoLR/FLAMeS-model (revision ea055aec0f55,
+    Dataset004_WML.zip). NOT redistributed in the image: the tool fetches them
+    into the user's workspace on first use and checks a pinned sha256.
+    Cite: Dereskewicz, La Rosa, dos Santos Silva et al., "A Novel
+    Convolutional Neural Network for Automated Multiple Sclerosis Brain Lesion
+    Segmentation", Journal of Neuroimaging 35(5):e70085 (2025).
+    doi:10.1111/jon.70085
+
+  - nnU-Net v2, as the nnunetv2 package (runs the FLAMeS model).
+    Apache-2.0. https://github.com/MIC-DKFZ/nnUNet
+    Cite: Isensee et al., "nnU-Net: a self-configuring method for deep
+    learning-based biomedical image segmentation", Nature Methods
+    18(2):203-211 (2021). doi:10.1038/s41592-020-01008-z
 
   - HD-BET, as the brainles_hd_bet package (skull stripping inside the LST-AI
     pipeline).

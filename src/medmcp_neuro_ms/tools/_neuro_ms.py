@@ -1,6 +1,7 @@
 """Shared internal utilities for medmcp-neuro-ms tools."""
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -8,6 +9,27 @@ from pathlib import Path
 # LST-AI lives in its own venv (its heavy torch/CUDA stack is kept apart from the
 # lightweight mcp wrapper env); the image installs the `lst` CLI here.
 _LST_VENV = Path(os.environ.get("LST_AI_VENV", "/opt/lst-venv"))
+
+# Mount points that are never the workspace: the container's own filesystem, the
+# kernel's pseudo-filesystems, and what the runtime injects (as in medmcp-neuro-core).
+_SYSTEM_MOUNT_PREFIXES: tuple[str, ...] = (
+    "/proc",
+    "/sys",
+    "/dev",
+    "/etc",
+    "/usr",
+    "/lib",
+    "/lib64",
+    "/bin",
+    "/sbin",
+    "/run",
+    "/var/run",
+    "/app",
+    "/opt",
+)
+_PSEUDO_FS: frozenset[str] = frozenset(
+    {"proc", "sysfs", "devpts", "mqueue", "cgroup", "cgroup2", "overlay", "devtmpfs", "nsfs"}
+)
 
 
 def nii_stem(path: Path) -> str:
@@ -102,3 +124,50 @@ def lst_subprocess_env() -> dict[str, str]:
         existing = env.get("LD_LIBRARY_PATH", "")
         env["LD_LIBRARY_PATH"] = ":".join(lib_dirs + ([existing] if existing else []))
     return env
+
+
+def lst_python() -> str:
+    """The Python of the isolated venv that holds torch, nnU-Net, HD-BET and LST-AI."""
+    return str(_LST_VENV / "bin" / "python")
+
+
+def detect_workspace_mount(mountinfo: Path = Path("/proc/self/mountinfo")) -> Path | None:
+    """Find the workspace bind mount inside a stack container.
+
+    The core gives a stack container exactly one bind mount (``-v <ws>:<ws>``) and no
+    environment. Returns the single top-level non-system directory mount, or ``None``
+    when there is none or more than one candidate.
+    """
+    try:
+        lines = mountinfo.read_text().splitlines()
+    except OSError:
+        return None
+    candidates: list[str] = []
+    for line in lines:
+        left, sep, right = line.partition(" - ")
+        if not sep:
+            continue
+        fields = left.split()
+        fstype = right.split()[0] if right.split() else ""
+        if len(fields) < 5 or fstype in _PSEUDO_FS:
+            continue
+        mount_point = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), fields[4])
+        if mount_point == "/" or any(
+            mount_point == p or mount_point.startswith(p + "/") for p in _SYSTEM_MOUNT_PREFIXES
+        ):
+            continue
+        if not Path(mount_point).is_dir():
+            continue
+        candidates.append(mount_point.rstrip("/"))
+    top = sorted(
+        {c for c in candidates if not any(c != o and c.startswith(o + "/") for o in candidates)}
+    )
+    return Path(top[0]) if len(top) == 1 else None
+
+
+def workspace_root() -> Path | None:
+    """The workspace: ``MEDMCP_WORKSPACE`` if set, else the container's bind mount."""
+    env = os.environ.get("MEDMCP_WORKSPACE", "").strip()
+    if env:
+        return Path(env).expanduser().resolve()
+    return detect_workspace_mount()
