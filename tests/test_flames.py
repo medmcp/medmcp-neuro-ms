@@ -106,7 +106,8 @@ def test_failed_skull_strip_is_flagged(tmp_path: Path) -> None:
         patch(_ENV, return_value={}),
         patch(_RUN, side_effect=small_brain),
     ):
-        res = segment_ms_lesions_flair(_flair(tmp_path), output_dir=tmp_path / "out")
+        # An explicit device: "auto" would probe nvidia-smi through the patched run.
+        res = segment_ms_lesions_flair(_flair(tmp_path), output_dir=tmp_path / "out", device="cpu")
     assert res["brain_volume_ml"] == 164.4
     assert len(res["warnings"]) == 1
     assert "skull strip has probably failed" in res["warnings"][0]
