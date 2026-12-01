@@ -1,4 +1,4 @@
-"""MCP server entrypoint for medmcp-neuro-ms (MS lesion segmentation via LST-AI)."""
+"""MCP server entrypoint for medmcp-neuro-ms (MS lesion segmentation: LST-AI, FLAMeS)."""
 
 from importlib.resources import files as _pkg_files
 
@@ -6,6 +6,7 @@ from mcp.server.fastmcp import FastMCP
 
 from medmcp_neuro_ms import __version__
 from medmcp_neuro_ms.effects import tool_effect
+from medmcp_neuro_ms.tools.flames import segment_ms_lesions_flair
 from medmcp_neuro_ms.tools.segmentation import list_ms_lesion_regions, segment_ms_lesions
 
 mcp = FastMCP("medmcp-neuro-ms")
@@ -17,6 +18,10 @@ mcp._mcp_server.version = __version__  # pyright: ignore[reportPrivateUsage]
 # Writes <flair stem>_seg-lst / _lesion_stats (+ annotated map and stats) into output_dir.
 mcp.add_tool(segment_ms_lesions, **tool_effect("writes_new"))
 mcp.add_tool(list_ms_lesion_regions, **tool_effect("read_only"))
+# Writes <flair stem>_seg-flames / _seg-flames_lesion_stats.csv (+ _desc-brain when it
+# skull-strips) into output_dir, never over an existing file; on first use it also
+# unpacks the FLAMeS weights into the workspace's .medmcp/models/flames cache.
+mcp.add_tool(segment_ms_lesions_flair, **tool_effect("writes_new"))
 
 
 def server_config() -> dict[str, object]:

@@ -107,7 +107,8 @@ def segment_ms_lesions(
     LST-AI registers the images to MNI, skull-strips them (HD-BET), runs a UNet3D
     ensemble (native PyTorch) to produce a binary lesion mask in FLAIR space, and (by
     default) annotates each lesion by region per McDonald criteria using a FastSurfer
-    seg-only aseg. Both a T1w and a FLAIR are required. Annotation adds a FastSurfer
+    seg-only aseg. Both a T1w and a FLAIR are required; for a FLAIR alone use
+    segment_ms_lesions_flair (FLAMeS). Annotation adds a FastSurfer
     pass, so annotate=True runs noticeably longer — especially on CPU.
 
     Args:

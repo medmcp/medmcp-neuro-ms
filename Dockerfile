@@ -2,14 +2,16 @@
 #
 # medmcp-neuro-ms — MS white-matter lesion segmentation stack as a fixed-environment
 # MCP stdio server. Wraps LST-AI v2 (native-PyTorch UNet3D ensemble + picsl-greedy
-# registration + HD-BET skull strip + FastSurfer-based region annotation). Launched
+# registration + HD-BET skull strip + FastSurfer-based region annotation) and, for a
+# FLAIR alone, FLAMeS (nnU-Net v2; weights fetched into the workspace). Launched
 # by the core via `docker run -i --device nvidia.com/gpu=all` (GPU stack; CDI).
 #
 # Two environments by design:
 #   /app/.venv     — the light MCP wrapper (just `mcp` + this package).
-#   /opt/lst-venv  — LST-AI + FastSurfer and their heavy CUDA stack (one torch cu128
-#                    covers HD-BET, the UNet3D ensemble AND FastSurferVINN), kept
-#                    isolated and invoked as the `lst` subprocess. Mirrors the
+#   /opt/lst-venv  — LST-AI + FastSurfer + nnU-Net and their heavy CUDA stack (one
+#                    torch cu128 covers HD-BET, the UNet3D ensemble, FastSurferVINN
+#                    and FLAMeS), kept isolated and invoked as subprocesses (`lst`,
+#                    runners/flames_predict.py). Mirrors the
 #                    FastSurfer pattern in medmcp-neuro-core.
 #
 # Multi-arch: linux/amd64 and linux/arm64. Everything resolves from PyPI wheels on
@@ -68,12 +70,26 @@ ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
 # Installed from PyPI; an exact pre-release pin (==2.0.0rc1) is an explicit
 # pre-release request under PEP 440, so uv resolves it without extra flags. Bump to
 # the final 2.0.0 once tagged. picsl-greedy resolves from PyPI on both arches.
+#
+# nnU-Net v2 (for FLAMeS, the FLAIR-only model) goes into the same resolve, so it
+# shares this cu128 torch; it only adds packages (moves none of LST-AI's). One install on
+# purpose: a second `uv pip install` into this venv re-installs the 421 MB
+# nvidia-cusparselt wheel (uv sees a platform-tag mismatch on the installed copy) and
+# the image carries it twice. nnunetv2 is pure Python; its compiled deps (blosc2,
+# imagecodecs, connected-components-3d) ship aarch64 wheels. The FLAMeS weights are
+# NOT baked — they are CC BY-NC 4.0; the tool fetches them into the workspace on
+# first use, pinned by revision and sha256 (tools/_flames_weights.py).
 ARG LST_AI_VERSION=2.0.0rc1
+ARG NNUNETV2_VERSION=2.8.1
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv venv --python 3.12 /opt/lst-venv \
  && uv pip install --python /opt/lst-venv \
         --torch-backend=cu128 --index-strategy unsafe-best-match \
-        "lst-ai==${LST_AI_VERSION}"
+        "lst-ai==${LST_AI_VERSION}" "nnunetv2==${NNUNETV2_VERSION}" \
+ && /opt/lst-venv/bin/python -c "\
+from nnunetv2.training.nnUNetTrainer.variants.training_length.nnUNetTrainer_Xepochs import nnUNetTrainer_8000epochs; \
+from nnunetv2.inference.predict_from_raw_data import nnUNetPredictor; \
+import torch; print('nnunetv2 OK with torch', torch.__version__)"
 
 # ── FastSurfer (region annotation) ──────────────────────────────────────────────
 # LST-AI v2 annotates lesions from a FastSurfer aseg (seg-only FastSurferVINN — no

@@ -5,7 +5,7 @@ build-backend = "uv_build"
 [project]
 name = "medmcp-neuro-ms"
 version = "0.1.0"
-description = "MS white-matter lesion segmentation (LST-AI) for the medmcp ecosystem."
+description = "MS white-matter lesion segmentation (LST-AI, FLAMeS) for the medmcp ecosystem."
 readme = "README.md"
 license = { file = "LICENSE" }
 authors = [
@@ -25,7 +25,7 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Image Processing",
     "Topic :: Scientific/Engineering :: Medical Science Apps.",
 ]
-keywords = ["medical", "image processing", "ai-agent", "mcp", "multiple sclerosis", "lesion segmentation", "lst-ai"]
+keywords = ["medical", "image processing", "ai-agent", "mcp", "multiple sclerosis", "lesion segmentation", "lst-ai", "flames", "nnu-net"]
 requires-python = ">=3.12"
 # The wrapper venv stays light: just MCP. LST-AI (from PyPI: native-PyTorch UNet3D
 # ensemble + picsl-greedy + HD-BET) and its torch/CUDA stack are installed into an
@@ -99,6 +99,8 @@ quote-style = "double"
 
 [tool.pyright]
 include = ["src", "tests"]
+# Runs in /opt/lst-venv (torch, nnU-Net, nibabel), none of which the wrapper venv has.
+exclude = ["src/medmcp_neuro_ms/runners"]
 pythonVersion = "3.12"
 typeCheckingMode = "strict"
 
