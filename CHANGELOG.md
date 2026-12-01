@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-01
+
 ### Fixed
 
 - Image: the HD-BET download is retried up to five times. Before, one cut-off transfer from Zenodo failed the whole build (main has been red since 24 Nov).
