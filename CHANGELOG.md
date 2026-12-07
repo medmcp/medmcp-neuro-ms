@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-07
+
 ### Changed
 
 - The FLAMeS weights (CC BY-NC 4.0, unmodified, named in NOTICE) are in the image. Before, `segment_ms_lesions_flair` failed on first use until someone placed a 2.3 GB archive in the workspace by hand.
