@@ -6,9 +6,8 @@ FLAIR is not skull-stripped yet, HD-BET strips it first (``skull_strip=True``, d
 Outputs the binary lesion mask in the FLAIR's own space, the lesion count and the total
 lesion volume.
 
-The weights are CC BY-NC 4.0 and are not part of the image: they are read from the
-workspace (``<workspace>/.medmcp/models/flames``), pinned by revision and sha256 — see
-``_flames_weights.py``.
+The weights are CC BY-NC 4.0 and ship unmodified in the image under that licence
+(``/opt/flames/<rev>``), pinned by revision and sha256 — see ``_flames_weights.py``.
 """
 
 import json
@@ -98,7 +97,7 @@ def segment_ms_lesions_flair(
     is the default. FLAMeS expects a skull-stripped FLAIR: keep skull_strip=True (HD-BET)
     unless the FLAIR is already skull-stripped. The mask is in the FLAIR's own space.
     Lesions are counted as 3D 26-connected components. Research use only; the weights
-    are CC BY-NC 4.0 (non-commercial) and are fetched into the workspace on first use.
+    are CC BY-NC 4.0 (non-commercial use only).
 
     Args:
         flair_path: Absolute path to the FLAIR image (.nii.gz).

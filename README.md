@@ -50,26 +50,28 @@ HD-BET can fail on thick-slice 2D FLAIR (it kept 164 mL of brain on a 3 mm raw M
 scan); the tool reports the stripped brain volume and warns when it is outside
 700–2200 mL, since lesions outside the kept region are then missing.
 
-#### FLAMeS weights: fetched on first use, not in the image
+#### FLAMeS weights: in the image, under their own licence
 
-The FLAMeS weights are **CC BY-NC 4.0** (non-commercial), so they are not baked into
-this Apache-2.0 image. On first use the tool reads them from
-`<workspace>/.medmcp/models/flames/<revision>/` (override: `$MEDMCP_FLAMES_DIR`):
+The FLAMeS weights are **CC BY-NC 4.0** (non-commercial). The image ships them unmodified
+under that licence, as NOTICE says; the stack's Apache-2.0 licence does not cover them,
+so `segment_ms_lesions_flair` is for non-commercial use only. The image build puts them in
+`/opt/flames/<revision>/`:
 
 - pinned to revision `ea055aec0f55` of `FrancescoLR/FLAMeS-model`, archive
   `Dataset004_WML.zip`, sha256 `943f49d4997fc752322f0892b4aa6dcfce64f99a8a8c445d38785f54af09c277`
   (2,351,319,537 bytes);
 - the archive must match that hash before anything is unpacked; only the five
   `checkpoint_final.pth` files and the plans/dataset JSON are unpacked (about 1.25 GB) and
-  the archive is then removed. Each call re-hashes the unpacked files against the record
-  written at unpacking;
+  the archive is then removed, in the same layer. Each call re-hashes the unpacked files
+  against the record written at unpacking;
 - the checkpoints are Python pickles that nnU-Net loads with `torch.load(weights_only=False)`.
   The hash pin means "the exact bytes the authors published at that revision" — it does
   not make a pickle safe in itself, so do not swap in other weights;
-- inside MedMCP the stack runs with `--network none`, so the download normally cannot
-  happen there: the first call answers with the URL, the hash and the path to put the
-  archive at, and the next call verifies and unpacks it. Outside a container the tool
-  downloads it itself.
+- the tool looks in `$MEDMCP_FLAMES_DIR` first, then in the image, then in
+  `<workspace>/.medmcp/models/flames/<revision>/` (for a local build without them). Only
+  that last place is filled at run time: outside a container the tool downloads the
+  archive itself; inside MedMCP (`--network none`) it answers with the URL, the hash and
+  the path to put the archive at, and the next call verifies and unpacks it.
 
 The annotated map assigns each lesion to one of the four McDonald-criteria regions —
 `Periventricular`, `Juxtacortical`, `Subcortical`, `Infratentorial` — which are the
@@ -93,12 +95,12 @@ Skills are SKILL.md files the agent loads on demand to follow multi-step workflo
 | greedy (`picsl-greedy`) | registration to MNI | [upstream](https://github.com/pyushkevich/greedy), dependency | Apache-2.0 |
 | HD-BET (`brainles_hd_bet`) | skull stripping | [upstream](https://github.com/BrainLesion/HD-BET); all 5 parameter folds baked | AGPL-3.0 |
 | nnU-Net v2 (`nnunetv2`, pinned `2.8.1`) | `segment_ms_lesions_flair` | [upstream](https://github.com/MIC-DKFZ/nnUNet), installed into the LST-AI venv (shares its torch) | Apache-2.0 |
-| FLAMeS weights (`Dataset004_WML`) | `segment_ms_lesions_flair` | [Hugging Face](https://huggingface.co/FrancescoLR/FLAMeS-model), **not baked**: fetched into the workspace on first use, pinned revision + sha256 | [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) |
+| FLAMeS weights (`Dataset004_WML`) | `segment_ms_lesions_flair` | [Hugging Face](https://huggingface.co/FrancescoLR/FLAMeS-model), pinned revision + sha256, baked unmodified (non-commercial use only) | [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) |
 | FastSurfer `v2.5.4` | region annotation (seg-only FastSurferVINN) | [upstream](https://github.com/Deep-MI/FastSurfer), installed by LST-AI; VINN checkpoints baked | [Apache-2.0](https://github.com/Deep-MI/FastSurfer/blob/dev/LICENSE) |
 
-Everything LST-AI can touch is fetched **and asserted** at build time (and re-checked
-offline in CI), so `segment_ms_lesions` runs with `--network none` and never starts a job
-whose weights are missing. The FLAMeS weights are the one exception (see above).
+Everything the tools can touch is fetched **and asserted** at build time (and re-checked
+offline in CI), so both tools run with `--network none` and never starts a job
+whose weights are missing. The same holds for the FLAMeS weights.
 
 ### Citation
 
@@ -144,9 +146,9 @@ Full third-party attribution belongs in [`NOTICE`](NOTICE).
   `--device nvidia.com/gpu=all` (CDI). Images are published for **linux/amd64 and
   linux/arm64** (multi-arch manifest).
 - `segment_ms_lesions_flair`: about 30 s per scan on a GPU (DGX Spark, GB10), HD-BET
-  included; the FLAMeS weights take about 1.25 GB in the workspace.
-- **Runs offline.** Every LST-AI, HD-BET and FastSurfer model is baked into the image and
-  nothing is downloaded at run time; the FLAMeS weights are placed in the workspace once.
+  included; the FLAMeS weights add about 1.25 GB to the image.
+- **Runs offline.** Every LST-AI, HD-BET, FastSurfer and FLAMeS model is baked into the
+  image and nothing is downloaded at run time.
 
 ---
 

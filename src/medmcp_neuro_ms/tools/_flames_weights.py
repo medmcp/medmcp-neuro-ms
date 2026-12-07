@@ -1,15 +1,20 @@
 """The FLAMeS model weights: where they live, how they get there, and how they are checked.
 
-FLAMeS's weights are CC BY-NC 4.0, so they are not baked into this (Apache-2.0) image.
-They are fetched once into the workspace — ``<workspace>/.medmcp/models/flames/<rev>/``
-— from a pinned Hugging Face revision, and the archive must match a pinned sha256
-before anything in it is unpacked. The checkpoints are Python pickles that nnU-Net
-loads with ``torch.load(weights_only=False)``: the hash pin is what makes loading them
-mean "the exact bytes the authors published at that revision", nothing more.
+The weights are CC BY-NC 4.0 (non-commercial). They ship in the published image, unmodified
+and under their own licence (named in NOTICE): the image build runs this file as a script,
+which fetches the archive from a pinned Hugging Face revision, checks a pinned sha256 and
+unpacks the members inference needs into ``/opt/flames/<rev>/``. The checkpoints are
+Python pickles that nnU-Net loads with ``torch.load(weights_only=False)``: the hash pin is
+what makes loading them mean "the exact bytes the authors published at that revision".
 
-The stack runs with ``--network none``, so inside MedMCP the download usually cannot
-happen; the tool then says where to put the archive by hand (any machine with network
-access can fetch it). Outside a container the same function downloads it directly.
+Lookup order at run time: ``$MEDMCP_FLAMES_DIR``, then the image's copy, then a cache in
+the workspace (``<workspace>/.medmcp/models/flames/<rev>/``, for a local build or a
+host-native install without the baked copy). Only the workspace cache is ever filled at
+run time; inside MedMCP the stack has no network, so the tool then says where to put the
+archive by hand.
+
+This file imports only the standard library at module level, so the image build can run
+it with ``python -I`` before the package is installed.
 """
 
 import contextlib
@@ -22,8 +27,6 @@ import zipfile
 from pathlib import Path
 from typing import cast
 
-from medmcp_neuro_ms.tools._neuro_ms import workspace_root
-
 REPO_ID = "FrancescoLR/FLAMeS-model"
 # The model repo's head as of 2026-08-13; the archive itself has been unchanged since
 # it was uploaded on 2024-12-30 (commit 1c34003).
@@ -33,6 +36,9 @@ ARCHIVE_SHA256 = "943f49d4997fc752322f0892b4aa6dcfce64f99a8a8c445d38785f54af09c2
 ARCHIVE_SIZE = 2_351_319_537
 ARCHIVE_URL = f"https://huggingface.co/{REPO_ID}/resolve/{REVISION}/{ARCHIVE}"
 LICENCE = "CC BY-NC 4.0"
+LICENCE_URL = "https://creativecommons.org/licenses/by-nc/4.0/"
+# Where the image build puts the weights (read-only at run time).
+IMAGE_DIR = Path("/opt/flames") / REVISION[:12]
 
 # nnU-Net's results layout inside the archive: the one trained-model folder inference
 # needs (trainer nnUNetTrainer_8000epochs, plans nnUNetPlans, config 3d_fullres).
@@ -62,6 +68,9 @@ def cache_dir() -> Path:
     override = os.environ.get("MEDMCP_FLAMES_DIR", "").strip()
     if override:
         return Path(override).expanduser()
+    # Imported here so the image build can run this file before the package exists.
+    from medmcp_neuro_ms.tools._neuro_ms import workspace_root
+
     ws = workspace_root()
     base = (
         ws / ".medmcp" / "models" / "flames"
@@ -152,8 +161,9 @@ def _instructions(archive: Path, why: str) -> str:
         f"fetch the archive on a machine that does and place it at {archive}:\n"
         f"  URL:    {ARCHIVE_URL}\n"
         f"  sha256: {ARCHIVE_SHA256} ({ARCHIVE_SIZE} bytes)\n"
-        f"The weights are {LICENCE} (non-commercial use only); they are not shipped in "
-        "the image. Then run the tool again — it checks the hash and unpacks them once."
+        f"The weights are {LICENCE} (non-commercial use only). The published image has "
+        "them built in; this image does not (a local build?). Then run the tool again — it "
+        "checks the hash and unpacks them once."
     )
 
 
@@ -164,6 +174,8 @@ def ensure_weights(*, allow_download: bool = True) -> Path:
         WeightsUnavailableError: no verified weights and none could be obtained, or
             the archive does not match the pinned sha256.
     """
+    if not os.environ.get("MEDMCP_FLAMES_DIR", "").strip() and _is_ready(IMAGE_DIR):
+        return model_dir(IMAGE_DIR)
     root = cache_dir()
     if _is_ready(root):
         return model_dir(root)
@@ -194,3 +206,27 @@ def ensure_weights(*, allow_download: bool = True) -> Path:
     # The unpacked members are what inference reads; the 2.3 GB archive is not needed.
     archive.unlink()
     return model_dir(root)
+
+
+_IMAGE_README = f"""FLAMeS model weights ({REPO_ID}, revision {REVISION}),
+unpacked unmodified from {ARCHIVE} (sha256 {ARCHIVE_SHA256}): the five
+fold_*/checkpoint_final.pth files and plans.json / dataset.json.
+Source: https://huggingface.co/{REPO_ID}
+Licence: {LICENCE} ({LICENCE_URL}). Non-commercial use only; these weights are not
+covered by the stack's Apache-2.0 licence.
+Cite: Dereskewicz E, La Rosa F, dos Santos Silva J, et al. A Novel Convolutional Neural
+Network for Automated Multiple Sclerosis Brain Lesion Segmentation. J Neuroimaging
+35(5):e70085 (2025). doi:10.1111/jon.70085
+"""
+
+
+def bake(root: Path = IMAGE_DIR) -> Path:
+    """Image build: fetch, verify and unpack the weights into *root*, with a licence note."""
+    os.environ["MEDMCP_FLAMES_DIR"] = str(root)
+    model = ensure_weights()
+    (root / "README.txt").write_text(_IMAGE_README)
+    return model
+
+
+if __name__ == "__main__":
+    print("FLAMeS weights:", bake())

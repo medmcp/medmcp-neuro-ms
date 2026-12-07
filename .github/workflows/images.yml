@@ -182,7 +182,8 @@ jobs:
           "
       # Weights preflight: every model artifact the pipeline can touch must already
       # be inside the image — LST-AI .pt ensemble, MNI atlas, all 5 HD-BET folds,
-      # the FastSurfer asegdkt checkpoint — because the stack runs --network none.
+      # the FastSurfer asegdkt checkpoint, the FLAMeS checkpoints (re-hashed against
+      # the record written at unpacking) — because the stack runs --network none.
       # Duplicates the Dockerfile asserts on purpose: this guards the assembled
       # image (and any future layer-reordering), not the build recipe.
       - name: Weights preflight (offline-run guarantee)
@@ -203,7 +204,14 @@ jobs:
           print('all weights present: LST-AI model+atlas, HD-BET x5, FastSurfer asegdkt')
           from nnunetv2.inference.predict_from_raw_data import nnUNetPredictor
           from nnunetv2.training.nnUNetTrainer.variants.training_length.nnUNetTrainer_Xepochs import nnUNetTrainer_8000epochs
-          print('nnU-Net v2 importable (FLAMeS weights are fetched at run time, not baked)')
+          print('nnU-Net v2 importable')
+          "
+          docker run --rm --network none --entrypoint /app/.venv/bin/python \
+            ghcr.io/medmcp/neuro-ms:${{ steps.ch.outputs.channel }}-${{ matrix.arch }} -c "
+          from medmcp_neuro_ms.tools import _flames_weights as w
+          assert w._is_ready(w.IMAGE_DIR), f'FLAMeS weights missing or changed in {w.IMAGE_DIR}'
+          assert (w.IMAGE_DIR / 'README.txt').is_file(), 'FLAMeS licence note missing'
+          print('FLAMeS weights present and verified:', w.IMAGE_DIR)
           "
       # The OCI version label must be pyproject's version (the workflow passes it in).
       - name: Check version label

@@ -8,9 +8,9 @@ Bundled segmentation pipeline and model weights
 ------------------------------------------------------------------------------
 
 medmcp-neuro-ms wraps LST-AI and FLAMeS and redistributes the model weights
-its pipeline runs on (baked into the published container image), except the
-FLAMeS weights, which are fetched into the user's workspace. Each component remains
-under its own license and carries its own citation requirements; if you use the
+its pipeline runs on (baked into the published container image). Each component
+remains under its own license — the Apache-2.0 license of this stack does not cover
+them and carries its own citation requirements; if you use the
 results in research, please cite the underlying methods (see the "Citation"
 section of README.md).
 
@@ -27,8 +27,11 @@ section of README.md).
     an nnU-Net v2 3d_fullres ensemble of five folds.
     Weights: CC BY-NC 4.0 (https://creativecommons.org/licenses/by-nc/4.0/).
     https://huggingface.co/FrancescoLR/FLAMeS-model (revision ea055aec0f55,
-    Dataset004_WML.zip). NOT redistributed in the image: the tool fetches them
-    into the user's workspace on first use and checks a pinned sha256.
+    Dataset004_WML.zip, sha256 943f49d4...c277). Redistributed unmodified in
+    the image under that license (/opt/flames/ea055aec0f55: the five
+    fold_*/checkpoint_final.pth files and plans.json / dataset.json, with a
+    README.txt naming the license). Non-commercial use only: anyone using
+    segment_ms_lesions_flair is bound by CC BY-NC 4.0.
     Cite: Dereskewicz, La Rosa, dos Santos Silva et al., "A Novel
     Convolutional Neural Network for Automated Multiple Sclerosis Brain Lesion
     Segmentation", Journal of Neuroimaging 35(5):e70085 (2025).
