@@ -48,15 +48,13 @@ It reports the mask, lesion **count** and total volume (mm³ and mL). No region 
    breakdown when present. Follow the result's `_render` rules and list only the files the
    result names.
 
-## FLAMeS weights (first use)
+## FLAMeS weights
 
-The FLAMeS weights are **CC BY-NC 4.0** (non-commercial) and are not in the image. On
-first use the tool fetches them into `<workspace>/.medmcp/models/flames/`, pinned to one
-revision and checked against a sha256. The stack normally has **no network**, so the
-first call usually fails with a message giving the URL, the sha256 and the exact path to
-put `Dataset004_WML.zip`. Relay that message as it is and stop; do not try to download
-it yourself or to work around the hash check. Once the file is in place the next call
-verifies and unpacks it.
+The FLAMeS weights are **CC BY-NC 4.0** (non-commercial). They are built into the image,
+pinned to one revision and checked against a sha256 on every call. If a call fails
+because the weights are missing (a local build without them), the message gives the URL,
+the sha256 and the exact path to put `Dataset004_WML.zip`. Relay that message as it is
+and stop; do not try to download it yourself or to work around the hash check.
 
 ## Region annotation
 

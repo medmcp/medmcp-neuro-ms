@@ -3,7 +3,7 @@
 # medmcp-neuro-ms — MS white-matter lesion segmentation stack as a fixed-environment
 # MCP stdio server. Wraps LST-AI v2 (native-PyTorch UNet3D ensemble + picsl-greedy
 # registration + HD-BET skull strip + FastSurfer-based region annotation) and, for a
-# FLAIR alone, FLAMeS (nnU-Net v2; weights fetched into the workspace). Launched
+# FLAIR alone, FLAMeS (nnU-Net v2; CC BY-NC 4.0 weights, see NOTICE). Launched
 # by the core via `docker run -i --device nvidia.com/gpu=all` (GPU stack; CDI).
 #
 # Two environments by design:
@@ -77,8 +77,7 @@ ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
 # nvidia-cusparselt wheel (uv sees a platform-tag mismatch on the installed copy) and
 # the image carries it twice. nnunetv2 is pure Python; its compiled deps (blosc2,
 # imagecodecs, connected-components-3d) ship aarch64 wheels. The FLAMeS weights are
-# NOT baked — they are CC BY-NC 4.0; the tool fetches them into the workspace on
-# first use, pinned by revision and sha256 (tools/_flames_weights.py).
+# baked further down.
 ARG LST_AI_VERSION=2.0.0rc1
 ARG NNUNETV2_VERSION=2.8.1
 RUN --mount=type=cache,target=/root/.cache/uv \
@@ -139,10 +138,26 @@ ck = sorted(glob.glob(str(home / 'checkpoints' / '*'))); \
 assert ck, 'FastSurfer asegdkt checkpoint missing'; \
 print('FASTSURFER_HOME:', home); print('FastSurfer checkpoints:', ck)"
 
+# ── FLAMeS weights (/opt/flames/<rev>) ──────────────────────────────────────────
+# CC BY-NC 4.0, shipped unmodified under their own licence (NOTICE; a README.txt next to
+# them says the same). The weights module runs as a script: it fetches the archive at the
+# pinned Hugging Face revision, refuses it unless the sha256 matches, unpacks only the
+# five final checkpoints + plans/dataset JSON (about 1.25 GB) and deletes the 2.3 GB
+# archive in the same layer. Only this one file is copied, so wrapper edits don't
+# re-download. Retried: one cut transfer should not fail the build.
+COPY src/medmcp_neuro_ms/tools/_flames_weights.py /tmp/flames_weights.py
+RUN for attempt in 1 2 3; do \
+        /opt/lst-venv/bin/python -I /tmp/flames_weights.py && break; \
+        if [ "$attempt" = 3 ]; then echo "FLAMeS weight download failed after 3 attempts" >&2; exit 1; fi; \
+        echo "FLAMeS download attempt $attempt failed; retrying in $((attempt * 30))s"; \
+        sleep $((attempt * 30)); \
+    done \
+ && rm /tmp/flames_weights.py
+
 # ── MCP wrapper env (/app/.venv) ────────────────────────────────────────────────
 # Frozen install from the committed lock (build-time network; runtime offline). Kept
 # last so iterating on the wrapper rebuilds only this cheap layer, not LST-AI above.
-COPY pyproject.toml uv.lock README.md LICENSE ./
+COPY pyproject.toml uv.lock README.md LICENSE NOTICE ./
 COPY src ./src
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev

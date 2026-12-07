@@ -19,8 +19,8 @@ mcp._mcp_server.version = __version__  # pyright: ignore[reportPrivateUsage]
 mcp.add_tool(segment_ms_lesions, **tool_effect("writes_new"))
 mcp.add_tool(list_ms_lesion_regions, **tool_effect("read_only"))
 # Writes <flair stem>_seg-flames / _seg-flames_lesion_stats.csv (+ _desc-brain when it
-# skull-strips) into output_dir, never over an existing file; on first use it also
-# unpacks the FLAMeS weights into the workspace's .medmcp/models/flames cache.
+# skull-strips) into output_dir, never over an existing file. Without the weights in the
+# image (a local build) it may unpack a placed archive into .medmcp/models/flames.
 mcp.add_tool(segment_ms_lesions_flair, **tool_effect("writes_new"))
 
 

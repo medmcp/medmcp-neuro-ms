@@ -9,6 +9,8 @@ import hashlib
 import io
 import json
 import os
+import subprocess
+import sys
 import urllib.error
 import zipfile
 from pathlib import Path
@@ -212,6 +214,61 @@ def test_placed_archive_is_verified_unpacked_and_removed(
     assert weights.ensure_weights(allow_download=False) == model
 
 
+def _unpacked(root: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Verified weights in *root*, as the image build leaves them."""
+    data = _fake_archive()
+    monkeypatch.setattr(weights, "ARCHIVE_SHA256", hashlib.sha256(data).hexdigest())
+    root.mkdir(parents=True)
+    (root / weights.ARCHIVE).write_bytes(data)
+    monkeypatch.setenv("MEDMCP_FLAMES_DIR", str(root))
+    weights.ensure_weights(allow_download=False)
+    monkeypatch.delenv("MEDMCP_FLAMES_DIR")
+    return root
+
+
+def test_image_copy_is_used_before_the_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the weights in the image, nothing is looked for or written in the workspace."""
+    image = _unpacked(tmp_path / "opt" / "flames", monkeypatch)
+    monkeypatch.setattr(weights, "IMAGE_DIR", image)
+    monkeypatch.setenv("MEDMCP_WORKSPACE", str(tmp_path / "ws"))
+    assert weights.ensure_weights(allow_download=False) == image / weights.MODEL_SUBDIR
+    assert not (tmp_path / "ws").exists()
+
+
+def test_override_wins_over_the_image_copy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """$MEDMCP_FLAMES_DIR is explicit, so it is used even when the image has weights."""
+    image = _unpacked(tmp_path / "image", monkeypatch)
+    monkeypatch.setattr(weights, "IMAGE_DIR", image)
+    other = _unpacked(tmp_path / "other", monkeypatch)
+    monkeypatch.setenv("MEDMCP_FLAMES_DIR", str(other))
+    assert weights.ensure_weights(allow_download=False) == other / weights.MODEL_SUBDIR
+
+
+def test_bake_writes_the_licence_note(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The image build's entry point unpacks the weights and names their licence."""
+    data = _fake_archive()
+    monkeypatch.setattr(weights, "ARCHIVE_SHA256", hashlib.sha256(data).hexdigest())
+    root = tmp_path / "bake"
+    root.mkdir()
+    (root / weights.ARCHIVE).write_bytes(data)
+    monkeypatch.delenv("MEDMCP_FLAMES_DIR", raising=False)
+    assert weights.bake(root) == root / weights.MODEL_SUBDIR
+    note = (root / "README.txt").read_text()
+    assert "CC BY-NC 4.0" in note and weights.REVISION in note and "doi:10.1111/jon.70085" in note
+
+
+def test_weights_module_runs_without_the_package() -> None:
+    """The image build runs the file with ``python -I`` before the package is installed."""
+    src = Path(weights.__file__).read_text()
+    code = src.replace('if __name__ == "__main__":', "if False:") + "\nprint(IMAGE_DIR)\n"
+    out = subprocess.run(
+        [sys.executable, "-I", "-c", code], capture_output=True, text=True, check=True
+    )
+    assert out.stdout.strip() == str(weights.IMAGE_DIR)
+
+
 def test_wrong_hash_is_refused(cache: Path) -> None:
     """An archive that does not match the pin is never unpacked."""
     cache.mkdir(parents=True)
@@ -279,7 +336,10 @@ _REAL_FLAIR = os.environ.get("MEDMCP_FLAMES_TEST_FLAIR", "")
         Path("/opt/lst-venv/bin/python").is_file()
         and _REAL_FLAIR
         and Path(_REAL_FLAIR).is_file()
-        and weights._is_ready(weights.cache_dir())  # pyright: ignore[reportPrivateUsage]
+        and (
+            weights._is_ready(weights.IMAGE_DIR)  # pyright: ignore[reportPrivateUsage]
+            or weights._is_ready(weights.cache_dir())  # pyright: ignore[reportPrivateUsage]
+        )
     ),
     reason="needs /opt/lst-venv, verified FLAMeS weights and $MEDMCP_FLAMES_TEST_FLAIR",
 )
