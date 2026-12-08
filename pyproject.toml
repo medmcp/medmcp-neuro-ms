@@ -27,12 +27,14 @@ classifiers = [
 ]
 keywords = ["medical", "image processing", "ai-agent", "mcp", "multiple sclerosis", "lesion segmentation", "lst-ai", "flames", "nnu-net"]
 requires-python = ">=3.12"
-# The wrapper venv stays light: just MCP. LST-AI (from PyPI: native-PyTorch UNet3D
+# The wrapper venv stays light: MCP, and pandas for the clinical tables
+# (ms_disability_events, the batch case lists). LST-AI (from PyPI: native-PyTorch UNet3D
 # ensemble + picsl-greedy + HD-BET) and its torch/CUDA stack are installed into an
 # isolated venv (/opt/lst-venv) by the Dockerfile and invoked as the `lst` subprocess —
 # see _neuro_ms.py.
 dependencies = [
     "mcp>=1.19,<2",
+    "pandas>=2.2",
 ]
 
 [project.scripts]
@@ -103,6 +105,13 @@ include = ["src", "tests"]
 exclude = ["src/medmcp_neuro_ms/runners"]
 pythonVersion = "3.12"
 typeCheckingMode = "strict"
+# pandas ships partial type information; relax only the unknown-type rules it
+# triggers (as medmcp-cohort does), keeping strictness elsewhere.
+reportMissingTypeStubs = false
+reportUnknownMemberType = false
+reportUnknownArgumentType = false
+reportUnknownVariableType = false
+reportUnknownParameterType = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
