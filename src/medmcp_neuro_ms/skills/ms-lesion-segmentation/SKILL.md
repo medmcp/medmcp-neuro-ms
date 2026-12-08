@@ -1,6 +1,6 @@
 ---
 name: ms-lesion-segmentation
-description: Workflow for multiple-sclerosis (MS) white-matter lesion segmentation and lesion-load quantification — LST-AI for a T1w + FLAIR pair, FLAMeS for a FLAIR alone
+description: Workflow for multiple-sclerosis (MS) white-matter lesion segmentation and lesion-load quantification — LST-AI for a T1w + FLAIR pair, FLAMeS for a FLAIR alone, and a background batch job over many cases
 license: Apache-2.0
 compatibility: Requires the medmcp-neuro-ms MCP server (console script medmcp-neuro-ms).
 ---
@@ -65,6 +65,30 @@ beside it saying which inputs, tool and settings made it. The two methods never 
 over each other's files. Pass on the paths the result returns; do not build them
 yourself. If the FLAIR's folder cannot be written, the images go to
 `results/medmcp/derived/…` and the result's `warnings` says so.
+
+## Many scans: one batch job
+
+For more than one or two scans (a cohort, every session of a study) use
+`segment_ms_lesions_batch`, not a loop of single calls. It runs as one background job and
+returns a `job_id` at once.
+
+1. **The case list.** Best: the `confirmed_path` of medmcp-cohort `confirm_selection`
+   (one series per role per subject-session). Pass it as `cases_path`; the FLAIR and T1
+   roles are found by name, else pass `flair_role` / `t1_role`. A table with one row per
+   case (subject, optional session, FLAIR path, T1 path) works too, or a `cases` list.
+2. **One method per batch.** `method="lst-ai"` (T1 + FLAIR, default) or
+   `method="flames"` (FLAIR only). Do not mix methods in one `output_dir`.
+3. **Before starting**, tell the user `n_to_run`, `n_already_done` and every entry of
+   `problems` (cases that will not run, with the reason).
+4. **Follow it** with `lesion_batch_status(job_id)` when the user asks; do not poll in a
+   loop. A failed case is recorded with its error and the batch goes on.
+5. **Interrupted or stopped**: call `segment_ms_lesions_batch` again with the same
+   arguments; finished cases are skipped, failed ones retried.
+6. **Results**: `<output_dir>/lesion_volumes.csv`, one row per case (status, lesion
+   count, total volume in mL and mm³, per-region mm³ for LST-AI). Offer the `qc.png`
+   pictures (three axial FLAIR slices, mask in red) for a visual check before any
+   analysis, and report failed cases with their reasons. Join the CSV to clinical
+   tables by `subject_id` (and `session_id`).
 
 ## FLAMeS weights
 

@@ -25,7 +25,11 @@ FROM ${BASE_IMAGE} AS runtime
 # Stack metadata for one-click install/discovery (read via `docker inspect`). GPU stack.
 # tool_timeout_sec 3600: the v2 annotation path runs a FastSurfer seg-only pass, which
 # on CPU (the arm64 reality today) can push a run well past the old 1800s budget.
-LABEL org.medmcp.stack='{"name": "medmcp-neuro-ms", "gpu": true, "tool_timeout_sec": 3600, "skills_path": "/app/src/medmcp_neuro_ms/skills"}'
+# job: a core that runs stack jobs starts `medmcp-neuro-ms-job call
+# segment_ms_lesions_batch '<approved arguments>'` in a container of its own (outside the
+# backend pool), so a batch outlives the chat. watch_sec: how long the core watches a
+# new job for an immediate failure.
+LABEL org.medmcp.stack='{"name": "medmcp-neuro-ms", "gpu": true, "tool_timeout_sec": 3600, "skills_path": "/app/src/medmcp_neuro_ms/skills", "job": {"command": ["medmcp-neuro-ms-job", "call"], "tools": ["segment_ms_lesions_batch"], "watch_sec": 10}}'
 
 # What this image is: the stack version (pyproject's, passed in by the image workflow)
 # and the commit it was built from, as the standard OCI labels. A local build without
@@ -189,4 +193,7 @@ ENV PATH=/app/.venv/bin:$PATH \
     UV_NO_SYNC=1
 
 # stdio MCP server. tini reaps the process and forwards signals; stdio passes through.
-ENTRYPOINT ["tini", "--", "medmcp-neuro-ms"]
+# The server is the default COMMAND rather than part of the ENTRYPOINT so the same image
+# runs a background job (`medmcp-neuro-ms-job call ...`, the label's "job" entry).
+ENTRYPOINT ["tini", "--"]
+CMD ["medmcp-neuro-ms"]

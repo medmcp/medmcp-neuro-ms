@@ -39,6 +39,10 @@ dependencies = [
 
 [project.scripts]
 medmcp-neuro-ms = "medmcp_neuro_ms.server:main"
+# Standalone background-job entrypoint (segment_ms_lesions_batch). Needs nothing from
+# the MCP server, so the same image runs it as a core-managed job container (the image
+# label's "job" entry).
+medmcp-neuro-ms-job = "medmcp_neuro_ms.job:main"
 
 [project.entry-points."medmcp.stacks"]
 medmcp-neuro-ms = "medmcp_neuro_ms.server:server_config"

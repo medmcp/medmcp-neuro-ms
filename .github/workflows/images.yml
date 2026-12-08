@@ -180,7 +180,17 @@ jobs:
           assert 'list_ms_lesion_regions' in names, names
           assert 'segment_ms_lesions_flair' in names, names
           assert 'ms_disability_events' in names, names
+          for name in ('segment_ms_lesions_batch', 'lesion_batch_status', 'stop_lesion_batch'):
+              assert name in names, names
           "
+      # The background-job entrypoint the label names must exist, and the server must
+      # stay the image's default command (the core starts the pooled stack without one).
+      - name: Smoke test (job entrypoint)
+        run: |
+          img=ghcr.io/medmcp/neuro-ms:${{ steps.ch.outputs.channel }}-${{ matrix.arch }}
+          docker run --rm --network none "$img" medmcp-neuro-ms-job --help
+          [ "$(docker inspect --format '{{ json .Config.Cmd }}' "$img")" = '["medmcp-neuro-ms"]' ] \
+            || { echo "::error::the server is not the image's default command"; exit 1; }
       # Weights preflight: every model artifact the pipeline can touch must already
       # be inside the image — LST-AI .pt ensemble, MNI atlas, all 5 HD-BET folds,
       # the FastSurfer asegdkt checkpoint, the FLAMeS checkpoints (re-hashed against
@@ -247,7 +257,7 @@ jobs:
         run: |
           docker inspect --format '{{ index .Config.Labels "org.medmcp.stack" }}' \
             ghcr.io/medmcp/neuro-ms:${{ steps.ch.outputs.channel }}-${{ matrix.arch }} | tee /tmp/label.json
-          python -c "import json; d=json.load(open('/tmp/label.json')); assert d['name']=='medmcp-neuro-ms' and d['gpu'] is True, d"
+          python -c "import json; d=json.load(open('/tmp/label.json')); assert d['name']=='medmcp-neuro-ms' and d['gpu'] is True, d; assert d['job']['command']==['medmcp-neuro-ms-job','call'] and d['job']['tools']==['segment_ms_lesions_batch'], d"
       # Verify the built image really is the architecture we think it is — the core
       # refuses to install a foreign-arch stack image (medmcp#97), so a mislabelled
       # leg would produce a manifest list that is uninstallable on one platform.
