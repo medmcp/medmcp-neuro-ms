@@ -24,6 +24,7 @@ Multiple-sclerosis lesion segmentation for the [medmcp](https://github.com/medmc
 | `segment_ms_lesions` | Segment MS white-matter lesions on a co-registered T1w + FLAIR pair and quantify lesion load | `t1_path: Path`, `flair_path: Path`, `output_dir: Path?`, `device: "auto"\|GPU id\|"cpu"`, `already_stripped: bool`, `annotate: bool`, `threads: int` | Binary lesion mask in FLAIR space, a McDonald-region-annotated map, per-lesion stats CSVs, `total_lesion_volume_mm3`, `lesion_count`, `region_volumes_mm3`, and the resolved device |
 | `segment_ms_lesions_flair` | Segment MS lesions on a FLAIR alone with FLAMeS (nnU-Net v2) | `flair_path: Path`, `output_dir: Path?`, `skull_strip: bool`, `device: "auto"\|"cuda[:N]"\|GPU id\|"cpu"` | Binary lesion mask in FLAIR space, a stats CSV, `lesion_count`, `total_lesion_volume_mm3` / `_ml`, the HD-BET-stripped FLAIR and brain volume (when `skull_strip`), `warnings` (an implausible brain volume = a failed strip), the resolved device, and the model revision and licence. A re-run replaces its own outputs |
 | `list_ms_lesion_regions` | List the McDonald-criteria lesion regions LST-AI annotates | — | 4 regions |
+| `ms_disability_events` | MS disability outcomes per subject from a long EDSS visits table (CSV/TSV; `;`, decimal commas and dd.mm.yyyy read as such) and optionally one baseline date per subject | `visits_path`, `output_path`, subject/date/EDSS columns, `baseline_path?`, follow-up rules (`min_followup_visits`, `max_gap_days`, `min_followup_days`, `min_visits_apart_days`), `milestone_edss?`, `cda: bool` + msprog settings, `relapses_path?` | One row per subject: baseline EDSS (visit nearest the baseline date within a window), visits, follow-up span, largest gap, `eligible` + reason; with `milestone_edss` the first visit at or above it or censoring (`milestone_*`, own eligibility); with `cda=True` first confirmed disability accrual, first PIRA and first RAW with times and censoring from the R package msprog (`cda_*`, `pira_*`, `raw_*`, `cda_eligible`). A `.events.json` log with input SHA-256, msprog version and every argument. No statistics |
 
 ## Pipeline
 
@@ -110,6 +111,7 @@ Skills are SKILL.md files the agent loads on demand to follow multi-step workflo
 | Skill name | Description |
 |---|---|
 | `ms-lesion-segmentation` | Workflow for MS lesion segmentation and lesion-load quantification. Routes T1w + FLAIR to LST-AI and a FLAIR alone to FLAMeS, covers identifying the contrasts, the FLAMeS weights on first use and their licence, device selection, and reading total and per-region lesion volumes. |
+| `ms-disability-outcomes` | EDSS milestone, confirmed disability accrual and PIRA/RAW per subject from a long EDSS table with `ms_disability_events`: baseline, follow-up rules, which defaults to state, study-specific rules applied to the tables first, hand-off to a survival analysis. |
 
 ---
 
@@ -123,6 +125,8 @@ Skills are SKILL.md files the agent loads on demand to follow multi-step workflo
 | nnU-Net v2 (`nnunetv2`, pinned `2.8.1`) | `segment_ms_lesions_flair` | [upstream](https://github.com/MIC-DKFZ/nnUNet), installed into the LST-AI venv (shares its torch) | Apache-2.0 |
 | FLAMeS weights (`Dataset004_WML`) | `segment_ms_lesions_flair` | [Hugging Face](https://huggingface.co/FrancescoLR/FLAMeS-model), pinned revision + sha256, baked unmodified (non-commercial use only) | [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) |
 | FastSurfer `v2.5.4` | region annotation (seg-only FastSurferVINN) | [upstream](https://github.com/Deep-MI/FastSurfer), installed by LST-AI; VINN checkpoints baked | [Apache-2.0](https://github.com/Deep-MI/FastSurfer/blob/dev/LICENSE) |
+| msprog 1.0.1 (R) | `ms_disability_events` (`cda=True`) | [CRAN msprog](https://cran.r-project.org/package=msprog), pinned by SHA-256, installed in the image, run with Rscript | MIT |
+| R (`r-base-core`, `r-cran-dplyr`, `r-cran-rlang`) | runs msprog as a separate program | Ubuntu archive, installed in the image (about 130 MB) | R: GPL-2 \| GPL-3; dplyr, rlang: MIT |
 
 Everything the tools can touch is fetched **and asserted** at build time (and re-checked
 offline in CI), so both tools run with `--network none` and never starts a job
@@ -157,6 +161,12 @@ Results produced with this stack should cite the underlying work, not this packa
   and Henschel L, et al. FastSurferVINN: Building resolution-independence into deep
   learning segmentation methods. *NeuroImage* 251:118933 (2022).
   [doi:10.1016/j.neuroimage.2022.118933](https://doi.org/10.1016/j.neuroimage.2022.118933)
+
+- **msprog** (for `ms_disability_events` with `cda=True`) — Montobbio N, Bovis F,
+  Hofer L, et al. A community-validated tool for clinical outcome calculation in
+  multiple sclerosis: Consensus development and scenario-specific recommendations.
+  *Mult Scler J* (2026).
+  [doi:10.1177/13524585261478492](https://doi.org/10.1177/13524585261478492)
 
 Full third-party attribution belongs in [`NOTICE`](NOTICE).
 
@@ -265,4 +275,6 @@ This project follows the [all-contributors](https://allcontributors.org) specifi
 ## License
 
 [Apache 2.0](LICENSE). Third-party tools, model weights, and templates bundled by
-this stack retain their own licenses and are attributed in [`NOTICE`](NOTICE).
+this stack retain their own licenses and are attributed in [`NOTICE`](NOTICE). The
+image also carries R (GPL-2 | GPL-3) and the MIT-licensed R package msprog, run as a
+separate program (Rscript), not linked.

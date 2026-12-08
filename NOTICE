@@ -72,6 +72,31 @@ section of README.md).
     doi:10.1016/j.neuroimage.2022.118933
 
 ------------------------------------------------------------------------------
+Disability outcomes (ms_disability_events)
+------------------------------------------------------------------------------
+
+  - msprog 1.0.1 (R package), run with Rscript for confirmed disability
+    accrual and PIRA/RAW (ms_disability_events, cda=True).
+    Copyright (c) 2023 Noemi Montobbio (CRAN LICENSE file; the GitHub
+    repository names "msprog authors").
+    MIT. The full text is installed with the package in the image (R site
+    library, msprog/LICENSE).
+    https://cran.r-project.org/package=msprog,
+    https://github.com/noemimontobbio/msprog
+    Cite: Montobbio N, Bovis F, Hofer L, et al. "A community-validated tool for
+    clinical outcome calculation in multiple sclerosis: Consensus development
+    and scenario-specific recommendations", Multiple Sclerosis Journal (2026).
+    doi:10.1177/13524585261478492
+
+  - R (r-base-core) and the R packages dplyr and rlang (Ubuntu r-cran-*
+    packages), which msprog needs.
+    R: GPL-2 | GPL-3. dplyr, rlang: MIT. Copyright notices in the image under
+    /usr/share/doc/<package>/copyright. Source: https://www.r-project.org/ and
+    the Ubuntu archive.
+    R is installed as a separate program and run with Rscript as a subprocess;
+    no part of R is linked into medmcp-neuro-ms.
+
+------------------------------------------------------------------------------
 Bundled libraries
 ------------------------------------------------------------------------------
 

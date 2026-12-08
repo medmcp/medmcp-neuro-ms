@@ -166,7 +166,7 @@ jobs:
           tags: |
             ghcr.io/medmcp/neuro-ms:${{ github.sha }}-${{ matrix.arch }}
             ghcr.io/medmcp/neuro-ms:${{ steps.ch.outputs.channel }}-${{ matrix.arch }}
-      # Smoke test: the installed package must launch and register all three tools.
+      # Smoke test: the installed package must launch and register its tools.
       # Runs natively on each arch, so an arm64-only import failure is caught here.
       - name: Smoke test (tool registration)
         run: |
@@ -179,6 +179,7 @@ jobs:
           assert 'segment_ms_lesions' in names, names
           assert 'list_ms_lesion_regions' in names, names
           assert 'segment_ms_lesions_flair' in names, names
+          assert 'ms_disability_events' in names, names
           "
       # Weights preflight: every model artifact the pipeline can touch must already
       # be inside the image — LST-AI .pt ensemble, MNI atlas, all 5 HD-BET folds,
@@ -212,6 +213,26 @@ jobs:
           assert w._is_ready(w.IMAGE_DIR), f'FLAMeS weights missing or changed in {w.IMAGE_DIR}'
           assert (w.IMAGE_DIR / 'README.txt').is_file(), 'FLAMeS licence note missing'
           print('FLAMeS weights present and verified:', w.IMAGE_DIR)
+          "
+      # ms_disability_events runs R msprog through Rscript in the image: a CDA from
+      # 2.0 to 3.0 at day 300, confirmed at day 600, and a PIRA (no relapse near it).
+      - name: Smoke test (R msprog through ms_disability_events)
+        run: |
+          docker run --rm --network none -e MEDMCP_WORKSPACE=/tmp --entrypoint python \
+            ghcr.io/medmcp/neuro-ms:${{ steps.ch.outputs.channel }}-${{ matrix.arch }} -c "
+          import json, tempfile
+          from pathlib import Path
+          from medmcp_neuro_ms.tools.disability import ms_disability_events
+          d = Path(tempfile.mkdtemp())
+          (d / 'v.csv').write_text('pid;date;edss\nx;01.01.2020;2,0\nx;27.10.2020;3,0\nx;23.08.2021;3,0\n')
+          (d / 'r.csv').write_text('pid,onset\nx,2019-01-01\n')
+          r = ms_disability_events(visits_path=str(d / 'v.csv'), output_path=str(d / 'e.csv'),
+              subject_column='pid', date_column='date', edss_column='edss',
+              cda=True, relapses_path=str(d / 'r.csv'), relapse_date_column='onset')
+          log = json.loads(Path(r['log_path']).read_text())
+          print(r['tell_the_user'], log['msprog']['msprog_version'], log['msprog']['r_version'])
+          assert log['msprog']['msprog_version'] == '1.0.1', log['msprog']
+          assert r['counts']['cda_events_eligible'] == 1 and r['counts']['pira_events_eligible'] == 1, r
           "
       # The OCI version label must be pyproject's version (the workflow passes it in).
       - name: Check version label

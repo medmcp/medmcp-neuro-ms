@@ -6,6 +6,7 @@ from mcp.server.fastmcp import FastMCP
 
 from medmcp_neuro_ms import __version__
 from medmcp_neuro_ms.effects import tool_effect
+from medmcp_neuro_ms.tools.disability import ms_disability_events
 from medmcp_neuro_ms.tools.flames import segment_ms_lesions_flair
 from medmcp_neuro_ms.tools.segmentation import list_ms_lesion_regions, segment_ms_lesions
 
@@ -27,6 +28,9 @@ mcp.add_tool(list_ms_lesion_regions, **tool_effect("read_only"))
 # image (a local build) it may unpack a placed archive into
 # .medmcp-workspace/models/flames (moved there from .medmcp/models/flames).
 mcp.add_tool(segment_ms_lesions_flair, **tool_effect("writes_new"))
+# Writes the per-subject CSV and its .events.json record at output_path (never over an
+# existing file unless overwrite=True); runs R msprog with Rscript when cda=True.
+mcp.add_tool(ms_disability_events, **tool_effect("writes_new"))
 
 
 def server_config() -> dict[str, object]:

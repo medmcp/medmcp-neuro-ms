@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `ms_disability_events`: one row per subject from a long EDSS visits table: baseline EDSS, follow-up and eligibility, time to an EDSS milestone when asked, and with `cda=True` the first confirmed disability accrual, PIRA and RAW from the R package msprog. Before, this was in medmcp-cohort, where `cda=True` without a milestone still applied EDSS 6 and marked subjects at EDSS ≥ 6 at baseline ineligible for CDA.
+- `ms_disability_events` refuses an output path outside the workspace. Before (in medmcp-cohort), it wrote wherever it was told.
+- The image carries R and msprog 1.0.1 (MIT; NOTICE lists both), about 130 MB. Before, it had no R.
+
 ## [0.4.0] - 2026-12-09
 
 ### Changed

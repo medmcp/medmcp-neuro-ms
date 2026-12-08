@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 
 from medmcp_neuro_ms import _outputs
+from medmcp_neuro_ms._outputs import workspace_root
 
 # LST-AI lives in its own venv (its heavy torch/CUDA stack is kept apart from the
 # lightweight mcp wrapper env); the image installs the `lst` CLI here.
@@ -151,3 +152,25 @@ def lst_subprocess_env() -> dict[str, str]:
 def lst_python() -> str:
     """The Python of the isolated venv that holds torch, nnU-Net, HD-BET and LST-AI."""
     return str(_LST_VENV / "bin" / "python")
+
+
+def resolve_inside(path: str | Path, what: str, workspace: Path | None = None) -> Path:
+    """Resolve *path* (absolute) and check that it lies inside the workspace.
+
+    Args:
+        path: The path as given in the tool call.
+        what: What the path is, for the error message (``"output_path"``).
+        workspace: The workspace root; detected when omitted. When no workspace can
+            be determined (a host-native development install) nothing is enforced.
+
+    Raises:
+        ValueError: The path is relative, or outside the workspace.
+    """
+    raw = Path(path).expanduser()
+    if not raw.is_absolute():
+        raise ValueError(f"{what} must be an absolute path, got {str(path)!r}")
+    resolved = raw.resolve()
+    ws = workspace if workspace is not None else workspace_root()
+    if ws is not None and not resolved.is_relative_to(ws):
+        raise ValueError(f"{what} {resolved} is outside the workspace {ws}")
+    return resolved

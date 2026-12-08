@@ -18,6 +18,7 @@ EXPECTED: dict[str, Effect] = {
     "segment_ms_lesions": "writes_new",
     "list_ms_lesion_regions": "read_only",
     "segment_ms_lesions_flair": "writes_new",
+    "ms_disability_events": "writes_new",
 }
 
 # effect: (readOnlyHint, destructiveHint)
