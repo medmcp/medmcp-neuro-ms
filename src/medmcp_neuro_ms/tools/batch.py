@@ -13,7 +13,9 @@ checks them and starts one background job that runs LST-AI (or FLAMeS) case by c
 Each case runs in its own process into ``<output_dir>/<case_id>/`` and ends with a
 ``case.json`` record (done or failed, with the reason). A case that fails is recorded
 and the batch goes on. Calling the tool again with the same arguments continues: cases
-whose record says done are skipped, failed ones are tried again.
+whose record says done are skipped when their input files are the ones recorded (path,
+size, mtime_ns, SHA-256 below 2 GB); a case whose inputs changed, and a failed one, runs
+again.
 ``<output_dir>/lesion_volumes.csv`` (one row per case) and a QC picture per case
 (``<case_id>/qc.png``: three axial FLAIR slices with the mask in red) are written as the
 cases finish.
@@ -44,6 +46,7 @@ from medmcp_neuro_ms.tools._neuro_ms import (
     resolve_inside,
     workspace_root,
 )
+from medmcp_neuro_ms.tools._tables import sha256_file
 
 JsonDict = dict[str, Any]
 Method = Literal["lst-ai", "flames"]
@@ -130,16 +133,58 @@ def read_case(case_dir: Path) -> JsonDict | None:
     return data if isinstance(data, dict) else None  # pyright: ignore[reportUnknownVariableType]
 
 
-def case_done(case_dir: Path, settings: JsonDict) -> bool:
-    """Whether the case finished with these settings and its mask is still there."""
+# Inputs below this size are hashed (SHA-256) for the reuse check; a 17 MB FLAIR takes
+# about 30 ms. Larger files are compared by size and modification time only.
+HASH_LIMIT_BYTES = 2 * 1024**3
+_HASHES: dict[tuple[str, int, int], str] = {}
+
+
+def input_fingerprint(path: str) -> JsonDict:
+    """What identifies an input file: resolved path, size, mtime_ns, sha256 (< 2 GB)."""
+    p = Path(path).resolve()
+    try:
+        st = p.stat()
+    except OSError:
+        return {"path": str(p), "size": None, "mtime_ns": None, "sha256": None}
+    key = (str(p), st.st_size, st.st_mtime_ns)
+    digest: str | None = None
+    if st.st_size < HASH_LIMIT_BYTES:
+        digest = _HASHES.get(key)
+        if digest is None:
+            digest = sha256_file(p)
+            _HASHES[key] = digest
+    return {"path": str(p), "size": st.st_size, "mtime_ns": st.st_mtime_ns, "sha256": digest}
+
+
+def case_inputs(case: JsonDict) -> JsonDict:
+    """The fingerprints of a case's inputs (FLAIR, and the T1 when there is one)."""
+    out: JsonDict = {"flair": input_fingerprint(str(case["flair"]))}
+    if case.get("t1"):
+        out["t1"] = input_fingerprint(str(case["t1"]))
+    return out
+
+
+def case_state(case_dir: Path, settings: JsonDict, case: JsonDict) -> str:
+    """``done`` (reuse it), ``input_changed`` (done, but from other input files) or ``todo``.
+
+    A finished case is reused only when its settings, its mask and every input (path,
+    size, mtime_ns and, below 2 GB, SHA-256) are as recorded.
+    """
     rec = read_case(case_dir)
-    return bool(
+    if not (
         rec
         and rec.get("status") == "done"
         and rec.get("settings") == settings
         and rec.get("lesion_mask")
         and Path(str(rec["lesion_mask"])).is_file()
-    )
+    ):
+        return "todo"
+    return "done" if rec.get("inputs") == case_inputs(case) else "input_changed"
+
+
+def case_done(case_dir: Path, settings: JsonDict, case: JsonDict) -> bool:
+    """Whether the case can be reused as it is (see :func:`case_state`)."""
+    return case_state(case_dir, settings, case) == "done"
 
 
 def prepare_batch(
@@ -216,7 +261,9 @@ def prepare_batch(
             f"{out} holds {len(other)} finished case(s) made with other settings (e.g. "
             f"{other[0]}); choose another output_dir so the batch is one method"
         )
-    done = [c.case_id for c in runnable if case_done(out / c.case_id, settings)]
+    states = {c.case_id: case_state(out / c.case_id, settings, c.as_dict()) for c in runnable}
+    done = [cid for cid, st in states.items() if st == "done"]
+    changed = [cid for cid, st in states.items() if st == "input_changed"]
     return {
         "output_dir": str(out),
         "source": found.source,
@@ -226,6 +273,7 @@ def prepare_batch(
         "cases": [c.as_dict() for c in runnable],
         "problems": problems,
         "already_done": done,
+        "input_changed": changed,
         "job_id": _jobs.job_id_for(out),
         "registry": str(_jobs.registry(out)),
     }
@@ -294,6 +342,7 @@ def run_case(request: JsonDict, case: JsonDict) -> JsonDict:
         "settings": settings,
         "device": None,
         "started_at": time.time(),
+        "inputs": case_inputs(case),
     }
     t0 = time.monotonic()
     try:
@@ -368,6 +417,8 @@ def summary_rows(request: JsonDict) -> list[JsonDict]:
         rec = read_case(out / str(case["case_id"])) or {}
         if rec and rec.get("settings") != request["settings"]:
             rec = {}
+        elif rec and rec.get("status") == "done" and rec.get("inputs") != case_inputs(case):
+            rec = {}  # made from other input files: re-run, not a result for this case
         regions: dict[str, Any] = dict(rec.get("region_volumes_mm3") or {})
         rows.append(
             {
@@ -512,7 +563,9 @@ def segment_ms_lesions_batch(
     LST-AI, paths, error) and is rewritten as cases finish. A case that fails is
     recorded with the reason and the batch goes on; cases that cannot run at all (a
     missing file, no T1) are listed in ``problems`` and in the CSV. Calling again with
-    the same arguments continues: finished cases are skipped, failed ones retried.
+    the same arguments continues: finished cases are skipped, failed ones retried, and a
+    finished case whose FLAIR/T1 changed (another path, or new file content) runs again
+    (``n_input_changed``).
 
     Args:
         output_dir: Folder for the results, in the workspace (absolute path).
@@ -599,14 +652,18 @@ def segment_ms_lesions_batch(
         "n_cases": n_cases,
         "n_already_done": n_done,
         "n_to_run": n_cases - n_done,
+        "n_input_changed": len(request.get("input_changed") or []),
+        "input_changed": list(request.get("input_changed") or [])[:20],
         "n_problems": len(problems),
         "problems": problems[:20],
         "summary_csv": str(summary),
         "log": str(jdir / _jobs.LOG_FILE),
     }
     report = (
-        "method, n_cases, n_already_done, n_to_run and output_dir; then every entry of "
-        "problems (case_id and reason) as cases that will NOT run"
+        "method, n_cases, n_already_done, n_to_run and output_dir; if n_input_changed > 0, "
+        "say that many finished cases run again because their input files changed (a "
+        "different path or new content); then every entry of problems (case_id and "
+        "reason) as cases that will NOT run"
     )
     if n_cases - n_done == 0:
         return {
@@ -683,6 +740,7 @@ def _summary(state: JsonDict, *, detailed: bool) -> JsonDict:
         "finished": finished,
         "done": int(progress.get("done") or 0),
         "skipped_already_done": int(progress.get("skipped") or 0),
+        "rerun_input_changed": int(progress.get("rerun_input_changed") or 0),
         "failed": int(progress.get("failed") or 0),
         "input_problems": len(request.get("problems") or []),
         "current_case": progress.get("current") if status in _jobs.ACTIVE else None,
@@ -750,6 +808,7 @@ def lesion_batch_status(job_id: str | None = None) -> dict[str, Any]:
     summary = _summary(state, detailed=True)
     summary["_render"] = (
         "DISPLAY RULES:\nReport status, finished/cases, done, failed, skipped_already_done, "
+        "rerun_input_changed (finished before, run again because an input file changed), "
         "current_case, elapsed and (about) estimated_remaining; omit null fields. List every "
         "failed case with its error, and every input problem with its reason.\n"
         "If failed: show error and the relevant part of log_tail. If interrupted or stopped: "

@@ -26,6 +26,7 @@ from medmcp_neuro_ms.tools.batch import (
     prepare_batch,
     segment_ms_lesions_batch,
     stop_lesion_batch,
+    write_summary,
 )
 
 FAKE_LST = """#!{python}
@@ -262,3 +263,73 @@ class TestJob:
         assert lesion_batch_status(job_id)["status"] == "stopped"
         rec = ws / "out" / "sub-01" / "case.json"
         assert not rec.exists()
+
+
+class TestInputChanged:
+    """A finished case is reused only while its input files are the recorded ones."""
+
+    @staticmethod
+    def _first(ws: Path) -> dict[str, Any]:
+        rows = _five(ws)[:2]
+        args: dict[str, Any] = {"output_dir": str(ws / "out"), "cases_path": str(_table(ws, rows))}
+        assert _run_job(ws, {**args, "device": "cpu"}).returncode == 0
+        return args
+
+    @staticmethod
+    def _progress(ws: Path) -> dict[str, Any]:
+        job_id = _jobs.job_id_for(ws / "out")
+        state = _jobs.read_state(_jobs.job_dir(ws / ".medmcp/neuro-ms/jobs", job_id))
+        assert state is not None
+        return dict(state["progress"])
+
+    def test_unchanged_inputs_are_skipped(self, ws: Path) -> None:
+        """Same paths, same files: nothing to do."""
+        args = self._first(ws)
+        rec = json.loads((ws / "out" / "sub-01" / "case.json").read_text())
+        assert rec["inputs"]["flair"]["sha256"] and rec["inputs"]["t1"]["size"] == 2
+        result = segment_ms_lesions_batch(**args, device="cpu")
+        assert result["status"] == "nothing_to_do" and result["n_input_changed"] == 0
+
+    def test_same_case_id_other_path_runs_again(self, ws: Path) -> None:
+        """The table now points sub-01 at another FLAIR."""
+        args = self._first(ws)
+        other = ws / "data" / "elsewhere" / "FLAIR.nii.gz"
+        other.parent.mkdir()
+        other.write_bytes(b"flair")
+        rows = _five(ws)[:2]
+        rows[0] = (rows[0][0], str(other), rows[0][2])
+        _table(ws, rows)
+        request = prepare_batch(**args)
+        assert request["already_done"] == ["sub-02"] and request["input_changed"] == ["sub-01"]
+        write_summary(request)
+        assert _summary(ws)["sub-01"]["status"] != "done"  # the old result is not shown
+        assert _run_job(ws, {**args, "device": "cpu"}).returncode == 0
+        progress = self._progress(ws)
+        assert progress["rerun_input_changed"] == 1 and progress["skipped"] == 1
+        rec = json.loads((ws / "out" / "sub-01" / "case.json").read_text())
+        assert rec["status"] == "done" and rec["inputs"]["flair"]["path"] == str(other.resolve())
+        status = lesion_batch_status(_jobs.job_id_for(ws / "out"))
+        assert status["rerun_input_changed"] == 1
+
+    def test_same_path_new_content_runs_again(
+        self, ws: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The FLAIR file is rewritten in place (new bytes, touched)."""
+        args = self._first(ws)
+        flair = ws / "data" / "sub-02" / "FLAIR.nii.gz"
+        flair.write_bytes(b"flair, new acquisition")
+        os.utime(flair, ns=(flair.stat().st_atime_ns, flair.stat().st_mtime_ns + 10**9))
+        monkeypatch.setenv("MEDMCP_JOBS", "1")  # ask the core; start nothing here
+        result = segment_ms_lesions_batch(**args, device="cpu")
+        assert result["status"] == "requested" and result["n_to_run"] == 1
+        assert result["n_input_changed"] == 1 and result["input_changed"] == ["sub-02"]
+
+    def test_same_size_and_mtime_other_bytes_runs_again(self, ws: Path) -> None:
+        """Size and mtime kept, content changed: the SHA-256 tells."""
+        args = self._first(ws)
+        t1 = ws / "data" / "sub-01" / "T1w.nii.gz"
+        st = t1.stat()
+        t1.write_bytes(b"T1")
+        os.utime(t1, ns=(st.st_atime_ns, st.st_mtime_ns))
+        request = prepare_batch(**args)
+        assert request["input_changed"] == ["sub-01"]

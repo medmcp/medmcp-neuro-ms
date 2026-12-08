@@ -135,7 +135,7 @@ def _redirect_output(log_path: Path) -> None:
 
 def run(request: JsonDict) -> int:
     """Run the batch for a validated request. Returns the process exit code."""
-    from medmcp_neuro_ms.tools.batch import case_done, read_case, write_summary
+    from medmcp_neuro_ms.tools.batch import case_state, read_case, write_summary
 
     reg = Path(str(request["registry"]))
     job_id = str(request["job_id"])
@@ -166,7 +166,14 @@ def run(request: JsonDict) -> int:
         "error": None,
         "job_dir": str(jdir),
         "core_job_id": os.environ.get(JOB_ID_ENV) or None,
-        "progress": {"total": len(cases), "finished": 0, "done": 0, "failed": 0, "skipped": 0},
+        "progress": {
+            "total": len(cases),
+            "finished": 0,
+            "done": 0,
+            "failed": 0,
+            "skipped": 0,
+            "rerun_input_changed": 0,
+        },
         "request": {k: v for k, v in request.items() if k != "registry"},
     }
     job = _Job(jdir, state)
@@ -189,11 +196,15 @@ def run(request: JsonDict) -> int:
         if _jobs.stop_requested(jdir):
             job.stop()
         case_id = str(case["case_id"])
-        if case_done(outdir / case_id, settings):
+        reuse = case_state(outdir / case_id, settings, case)
+        if reuse == "done":
             progress["skipped"] += 1
             progress["finished"] += 1
             job.update({"progress": dict(progress)})
             continue
+        if reuse == "input_changed":
+            progress["rerun_input_changed"] = int(progress.get("rerun_input_changed", 0)) + 1
+            print(f"{LOG_PREFIX} case {case_id}: input files changed, running it again", flush=True)
         progress["current"] = case_id
         job.update({"progress": dict(progress)})
         _write_core_progress(job.state)
@@ -246,7 +257,8 @@ def run(request: JsonDict) -> int:
     job.finish("done", 0)
     print(
         f"{LOG_PREFIX} job {job_id} done: {progress['done']} done, {progress['failed']} failed, "
-        f"{progress['skipped']} already done before",
+        f"{progress['skipped']} already done before, {progress['rerun_input_changed']} run "
+        "again because their input changed",
         flush=True,
     )
     return 0
