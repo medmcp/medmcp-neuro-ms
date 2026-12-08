@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ms_disability_events`: one row per subject from a long EDSS visits table: baseline EDSS, follow-up and eligibility, time to an EDSS milestone when asked, and with `cda=True` the first confirmed disability accrual, PIRA and RAW from the R package msprog. Before, this was in medmcp-cohort, where `cda=True` without a milestone still applied EDSS 6 and marked subjects at EDSS ≥ 6 at baseline ineligible for CDA.
 - `ms_disability_events` refuses an output path outside the workspace. Before (in medmcp-cohort), it wrote wherever it was told.
 - The image carries R and msprog 1.0.1 (MIT; NOTICE lists both), about 130 MB. Before, it had no R.
+- `segment_ms_lesions_batch`: LST-AI (or FLAMeS) over a confirmed selection, a case table or a list as one background job, with `lesion_volumes.csv`, a QC picture per case and per-case errors; a re-run skips finished cases. `lesion_batch_status` and `stop_lesion_batch` follow and stop it. Before, each scan was its own tool call.
+- The image runs background jobs (`medmcp-neuro-ms-job`; the server is now the image's default command). Before, the server was the entrypoint and no job could run.
 
 ## [0.4.0] - 2026-12-09
 

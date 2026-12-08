@@ -6,6 +6,11 @@ from mcp.server.fastmcp import FastMCP
 
 from medmcp_neuro_ms import __version__
 from medmcp_neuro_ms.effects import tool_effect
+from medmcp_neuro_ms.tools.batch import (
+    lesion_batch_status,
+    segment_ms_lesions_batch,
+    stop_lesion_batch,
+)
 from medmcp_neuro_ms.tools.disability import ms_disability_events
 from medmcp_neuro_ms.tools.flames import segment_ms_lesions_flair
 from medmcp_neuro_ms.tools.segmentation import list_ms_lesion_regions, segment_ms_lesions
@@ -31,6 +36,12 @@ mcp.add_tool(segment_ms_lesions_flair, **tool_effect("writes_new"))
 # Writes the per-subject CSV and its .events.json record at output_path (never over an
 # existing file unless overwrite=True); runs R msprog with Rscript when cda=True.
 mcp.add_tool(ms_disability_events, **tool_effect("writes_new"))
+# A background job (medmcp-neuro-ms-job) writes <output_dir>/<case_id>/ (the masks and
+# stats of the single-scan tools, qc.png, case.json) and <output_dir>/lesion_volumes.csv;
+# a re-run redoes its own unfinished cases. Status reads files; stop ends the job.
+mcp.add_tool(segment_ms_lesions_batch, **tool_effect("writes_new"))
+mcp.add_tool(lesion_batch_status, **tool_effect("read_only"))
+mcp.add_tool(stop_lesion_batch, **tool_effect("writes_new"))
 
 
 def server_config() -> dict[str, object]:
