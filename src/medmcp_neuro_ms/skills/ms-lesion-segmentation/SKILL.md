@@ -83,7 +83,9 @@ returns a `job_id` at once.
 4. **Follow it** with `lesion_batch_status(job_id)` when the user asks; do not poll in a
    loop. A failed case is recorded with its error and the batch goes on.
 5. **Interrupted or stopped**: call `segment_ms_lesions_batch` again with the same
-   arguments; finished cases are skipped, failed ones retried.
+   arguments; finished cases are skipped, failed ones retried. A finished case whose
+   FLAIR or T1 changed (another path in the table, or the file rewritten) runs again;
+   say how many (`n_input_changed`, `rerun_input_changed`).
 6. **Results**: `<output_dir>/lesion_volumes.csv`, one row per case (status, lesion
    count, total volume in mL and mm³, per-region mm³ for LST-AI). Offer the `qc.png`
    pictures (three axial FLAIR slices, mask in red) for a visual check before any
