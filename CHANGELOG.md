@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The image carries R and msprog 1.0.1 (MIT; NOTICE lists both), about 130 MB. Before, it had no R.
 - `segment_ms_lesions_batch`: LST-AI (or FLAMeS) over a confirmed selection, a case table or a list as one background job, with `lesion_volumes.csv`, a QC picture per case and per-case errors; a re-run skips finished cases. `lesion_batch_status` and `stop_lesion_batch` follow and stop it. Before, each scan was its own tool call.
 - `segment_ms_lesions_batch` reuses a finished case only while its FLAIR and T1 are the recorded files (resolved path, size, mtime_ns, SHA-256 below 2 GB) and runs it again otherwise, counted in `n_input_changed` and `rerun_input_changed`. Before, a case pointed at another file or with a rewritten file kept its old result.
+- `lesion_batch_status` and `stop_lesion_batch` accept the MedMCP job id of the background job and answer for its batch; an unknown id lists the batch ids there (newest first) and points to the start result's `job_id`. Before, the MedMCP job id failed with "No lesion batch".
 - The image runs background jobs (`medmcp-neuro-ms-job`; the server is now the image's default command). Before, the server was the entrypoint and no job could run.
 
 ## [0.4.0] - 2026-12-09

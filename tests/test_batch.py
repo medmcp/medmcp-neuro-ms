@@ -265,6 +265,45 @@ class TestJob:
         assert not rec.exists()
 
 
+class TestCoreJobId:
+    """The MedMCP core shows its own job id; it finds the batch too."""
+
+    def test_status_and_stop_by_core_job_id(
+        self, ws: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A job started with MEDMCP_JOB_ID records it; both tools accept that id."""
+        rows = [r for r in _five(ws) if "broken" not in Path(r[1]).name][:1]
+        args: dict[str, Any] = {"output_dir": str(ws / "out"), "cases_path": str(_table(ws, rows))}
+        monkeypatch.setenv("MEDMCP_JOB_ID", "04e6f67b3d9f")
+        assert _run_job(ws, {**args, "device": "cpu"}).returncode == 0
+        batch_id = _jobs.job_id_for(ws / "out")
+        status = lesion_batch_status("04e6f67b3d9f")
+        assert status["job_id"] == batch_id and status["status"] == "done"
+        stopped = stop_lesion_batch("04e6f67b3d9f")
+        assert stopped["job_id"] == batch_id and stopped["status"] == "done"
+
+    def test_unknown_id_lists_the_batch_ids(self, ws: Path) -> None:
+        """No match: the error names the batch ids, newest first, at most five."""
+        reg = ws / ".medmcp/neuro-ms/jobs"
+        for i in range(7):
+            _jobs.write_json(
+                reg / f"lesions-o{i}-0000000{i}" / _jobs.STATE_FILE,
+                {"job_id": f"lesions-o{i}-0000000{i}", "status": "done", "started_at": i},
+            )
+        for tool in (lesion_batch_status, stop_lesion_batch):
+            with pytest.raises(FileNotFoundError) as err:
+                tool("04e6f67b3d9f")
+            msg = str(err.value)
+            assert "lesions-o6-00000006, lesions-o5-00000005" in msg
+            assert "lesions-o2-00000002" in msg and "lesions-o1-00000001" not in msg
+            assert "job_id field" in msg
+
+    def test_unknown_id_without_batches(self, ws: Path) -> None:
+        """No batches at all: says so."""
+        with pytest.raises(FileNotFoundError, match="newest first\\): none"):
+            lesion_batch_status("04e6f67b3d9f")
+
+
 class TestInputChanged:
     """A finished case is reused only while its input files are the recorded ones."""
 

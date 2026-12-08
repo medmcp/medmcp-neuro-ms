@@ -774,6 +774,37 @@ def _registry_here() -> Path:
     return _jobs.registry(ws if ws is not None else Path.cwd())
 
 
+def _find_batch(reg: Path, job_id: str) -> tuple[Path, JsonDict]:
+    """The record of a batch, given its own job_id or the MedMCP core's id for its job.
+
+    When the core runs the batch, the core shows its own job id; the job records it
+    as ``core_job_id``, so either id finds the batch.
+
+    Raises:
+        FileNotFoundError: no batch has this id; the message lists the ids that exist.
+    """
+    states = _jobs.all_states(reg)
+    jdir: Path | None = None
+    with contextlib.suppress(ValueError):
+        jdir = _jobs.job_dir(reg, job_id)
+    state = _jobs.read_state(jdir) if jdir is not None else None
+    if state is None:
+        match = next((s for s in states if s.get("core_job_id") == job_id), None)
+        if match is not None and match.get("job_id"):
+            jdir = _jobs.job_dir(reg, str(match["job_id"]))
+            state = match
+    if state is None or jdir is None:
+        ids = [str(s.get("job_id")) for s in states if s.get("job_id")][:5]
+        known = ", ".join(ids) if ids else "none"
+        raise FileNotFoundError(
+            f"No lesion batch {job_id!r} under {reg}. Batch ids here (newest first): "
+            f"{known}. The batch id is the job_id field of the segment_ms_lesions_batch "
+            "result (lesions-<output folder>-<hash>); a MedMCP job id is also accepted "
+            "once that job has started the batch."
+        )
+    return jdir, state
+
+
 def lesion_batch_status(job_id: str | None = None) -> dict[str, Any]:
     """Report the progress of a lesion segmentation batch (segment_ms_lesions_batch).
 
@@ -782,7 +813,9 @@ def lesion_batch_status(job_id: str | None = None) -> dict[str, Any]:
     calling segment_ms_lesions_batch again with the same arguments continues it.
 
     Args:
-        job_id: The batch's job_id. Omit to list every batch in this workspace.
+        job_id: The batch's job_id (``lesions-...``, from segment_ms_lesions_batch); the
+            MedMCP job id of the background job that runs it works too. Omit to list
+            every batch in this workspace.
 
     Returns:
         For one batch: status, cases, finished, done, failed (with the reason per case),
@@ -800,10 +833,8 @@ def lesion_batch_status(job_id: str | None = None) -> dict[str, Any]:
                 "one batch (lesion_batch_status with its job_id)."
             ),
         }
-    jdir = _jobs.job_dir(reg, job_id)
-    state = _jobs.read_state(jdir)
-    if state is None:
-        raise FileNotFoundError(f"No lesion batch {job_id!r} under {reg}")
+    jdir, state = _find_batch(reg, job_id)
+    job_id = str(state.get("job_id") or job_id)
     state.setdefault("job_dir", str(jdir))
     summary = _summary(state, detailed=True)
     summary["_render"] = (
@@ -827,16 +858,15 @@ def stop_lesion_batch(job_id: str) -> dict[str, Any]:
     Calling segment_ms_lesions_batch again with the same arguments continues.
 
     Args:
-        job_id: The batch's job_id (from segment_ms_lesions_batch or lesion_batch_status).
+        job_id: The batch's job_id (from segment_ms_lesions_batch or lesion_batch_status);
+            the MedMCP job id of the background job that runs it works too.
 
     Returns:
         ``job_id`` and the status after the stop attempt.
     """
     reg = _registry_here()
-    jdir = _jobs.job_dir(reg, job_id)
-    state = _jobs.read_state(jdir)
-    if state is None:
-        raise FileNotFoundError(f"No lesion batch {job_id!r} under {reg}")
+    jdir, state = _find_batch(reg, job_id)
+    job_id = str(state.get("job_id") or job_id)
     status = _jobs.effective_status(state)
     if status in _jobs.ACTIVE:
         _jobs.request_stop(jdir)
