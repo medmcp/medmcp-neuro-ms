@@ -11,7 +11,6 @@ The weights are CC BY-NC 4.0 and ship unmodified in the image under that licence
 """
 
 import json
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -26,6 +25,7 @@ from medmcp_neuro_ms.tools._neuro_ms import (
     fallback_note,
     lst_python,
     lst_subprocess_env,
+    place,
     resolve_device,
     results_file,
 )
@@ -112,20 +112,23 @@ def segment_ms_lesions_flair(
         flair_path: Absolute path to the FLAIR image (.nii.gz).
         output_dir: A folder the user asked for; every output is written into it, with
             the names below. Leave empty for the default: the images beside the FLAIR,
-            the stats CSV in results/medmcp/neuro-ms/. Existing outputs are never
-            overwritten.
+            the stats CSV in results/medmcp/neuro-ms/<the FLAIR's folders>/.
         skull_strip: Run HD-BET on the FLAIR first (default True). False only for a
             FLAIR that is already skull-stripped.
         device: 'auto' (default; GPU if present, else CPU), 'cuda' / 'cuda:N', a GPU id
             ('0', '1', …), or 'cpu'.
 
-    Outputs (MedMCP's file convention), each with a ``.json`` sidecar saying what made it:
+    Outputs (MedMCP's file convention), each with a ``.json`` sidecar saying what made it.
+    A re-run replaces them, including a ``<flair stem>_desc-hdbet.nii.gz`` already there;
+    they are put in place only after the whole run succeeded, so a failed run changes
+    nothing:
 
     - ``<flair stem>_label-lesion_desc-flames_mask.nii.gz``: the binary lesion mask, in
       FLAIR space, beside the FLAIR;
     - ``<flair stem>_desc-hdbet.nii.gz`` (skull_strip=True): the skull-stripped FLAIR,
       beside the FLAIR;
-    - ``<flair stem>_flames_lesion-stats.csv`` in results/medmcp/neuro-ms/.
+    - ``<flair stem>_flames_lesion-stats.csv`` in results/medmcp/neuro-ms/, under the
+      FLAIR's folders there (``…/neuro-ms/BraTS/patient01/``).
 
     Returns:
         FlairSegmentResult with every path written, lesion count, total lesion volume
@@ -133,7 +136,6 @@ def segment_ms_lesions_flair(
 
     Raises:
         FileNotFoundError: If the FLAIR does not exist.
-        FileExistsError: If an output file already exists.
         ValueError: If the FLAIR is not a .nii.gz file, or the device is unknown.
         RuntimeError: If the weights are unavailable or inference fails.
     """
@@ -151,13 +153,6 @@ def segment_ms_lesions_flair(
         images / _outputs.derived_name(flair_path, desc=DESC_STRIP) if skull_strip else None
     )
     lesion_stats = results_file(f"{DESC}_lesion-stats", ".csv", flair_path, output_dir)
-    existing = [p for p in (lesion_mask, lesion_stats, brain_flair) if p and p.exists()]
-    if existing:
-        raise FileExistsError(
-            "Not overwriting existing output(s): "
-            + ", ".join(str(p) for p in existing)
-            + ". Choose another output_dir."
-        )
 
     model_dir = weights.ensure_weights()
 
@@ -195,11 +190,19 @@ def segment_ms_lesions_flair(
             tail = (proc.stderr or proc.stdout).strip()[-2000:]
             raise RuntimeError(f"FLAMeS failed (exit {proc.returncode}): {tail}")
 
-        images.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(str(out["seg"]), lesion_mask)
+        count = int(out["lesion_count"])
+        volume = float(out["volume_mm3"])
+        # Same columns as LST-AI's lesion stats CSV, so both tools' stats read alike.
+        stats_src = work / "lesion-stats.csv"
+        stats_src.write_text(
+            f"Num_Lesions,Num_Vox,Lesion_Volume\n{count},{int(out['voxels'])},{volume}\n"
+        )
+        # Only now, with every output ready, does anything outside the scratch dir change.
+        place(Path(str(out["seg"])), lesion_mask)
+        place(stats_src, lesion_stats)
         written_brain: Path | None = None
         if brain_flair is not None and out.get("brain"):
-            shutil.copyfile(str(out["brain"]), brain_flair)
+            place(Path(str(out["brain"])), brain_flair)
             written_brain = brain_flair
 
     warnings: list[str] = []
@@ -213,13 +216,6 @@ def segment_ms_lesions_flair(
             "thick-slice 2D FLAIR), so lesions outside the kept region are missing. Check "
             "brain_flair_path before using the lesion load."
         )
-    count = int(out["lesion_count"])
-    volume = float(out["volume_mm3"])
-    # Same columns as LST-AI's lesion stats CSV, so both tools' stats read alike.
-    lesion_stats.parent.mkdir(parents=True, exist_ok=True)
-    lesion_stats.write_text(
-        f"Num_Lesions,Num_Vox,Lesion_Volume\n{count},{int(out['voxels'])},{volume}\n"
-    )
 
     sources = [flair_path]
     model_parameters: dict[str, object] = {

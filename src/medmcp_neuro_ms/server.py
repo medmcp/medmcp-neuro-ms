@@ -16,13 +16,14 @@ mcp = FastMCP("medmcp-neuro-ms")
 mcp._mcp_server.version = __version__  # pyright: ignore[reportPrivateUsage]
 
 # Writes <flair stem>_label-lesion_desc-lstai_mask (+ _desc-lstai_dseg) beside the FLAIR
-# and its stats CSVs to results/medmcp/neuro-ms/ (or all into output_dir), with sidecars;
-# a re-run replaces its own outputs.
+# and its stats CSVs to results/medmcp/neuro-ms/<case>/ (or all into output_dir), with
+# sidecars; a re-run replaces its own outputs.
 mcp.add_tool(segment_ms_lesions, **tool_effect("writes_new"))
 mcp.add_tool(list_ms_lesion_regions, **tool_effect("read_only"))
 # Writes <flair stem>_label-lesion_desc-flames_mask (+ _desc-hdbet when it skull-strips)
-# beside the FLAIR and _flames_lesion-stats.csv to results/medmcp/neuro-ms/ (or all into
-# output_dir), with sidecars, never over an existing file. Without the weights in the
+# beside the FLAIR and _flames_lesion-stats.csv to results/medmcp/neuro-ms/<case>/ (or
+# all into output_dir), with sidecars. A re-run replaces its own outputs ("writes_new"
+# covers re-creating them), only once the run has succeeded. Without the weights in the
 # image (a local build) it may unpack a placed archive into
 # .medmcp-workspace/models/flames (moved there from .medmcp/models/flames).
 mcp.add_tool(segment_ms_lesions_flair, **tool_effect("writes_new"))

@@ -58,7 +58,7 @@ for a folder; a folder they name gets every output, with the same names.
 | Lesion mask, beside the FLAIR | `<flair>_label-lesion_desc-lstai_mask.nii.gz` | `<flair>_label-lesion_desc-flames_mask.nii.gz` |
 | Region-annotated map, beside the FLAIR | `<flair>_desc-lstai_dseg.nii.gz` (+ `_dseg.tsv` naming labels 1–4) | — |
 | Skull-stripped FLAIR, beside the FLAIR | — | `<flair>_desc-hdbet.nii.gz` (with `skull_strip=True`) |
-| Stats, in `results/medmcp/neuro-ms/` | `<flair>_lstai_lesion-stats.csv`, `<flair>_lstai_region-lesion-stats.csv` | `<flair>_flames_lesion-stats.csv` |
+| Stats, in `results/medmcp/neuro-ms/<FLAIR's folders>/` | `<flair>_lstai_lesion-stats.csv`, `<flair>_lstai_region-lesion-stats.csv` | `<flair>_flames_lesion-stats.csv` |
 
 `<flair>` is the FLAIR's file name without `.nii.gz`. Every file has a `.json` sidecar
 beside it saying which inputs, tool and settings made it. The two methods never write
@@ -97,11 +97,12 @@ region names.
 - **Lesion load comparisons over time** need consistent acquisition; raw mm³ differences
   between scans can reflect protocol/scanner changes, not true disease change — caveat any
   longitudinal comparison.
-- **No overwrite (FLAMeS).** `segment_ms_lesions_flair` refuses when its output files
-  already exist; ask for another `output_dir` rather than deleting anything. If only
-  `<flair>_desc-hdbet.nii.gz` is in the way (an earlier skull strip of this FLAIR), you
-  may instead pass that stripped FLAIR with `skull_strip=False`. LST-AI replaces its own
-  earlier outputs on a re-run.
+- **Re-runs replace.** Running a tool again on the same FLAIR replaces that tool's
+  earlier outputs (same names); FLAMeS with `skull_strip=True` also replaces an existing
+  `<flair>_desc-hdbet.nii.gz` with its own strip. To keep an earlier result, ask the
+  user for another `output_dir` first. If the FLAIR is already stripped (e.g. you have
+  `<flair>_desc-hdbet.nii.gz`), pass it with `skull_strip=False` instead. A failed
+  FLAMeS run changes no files.
 - **Runtime** — minutes on GPU (FLAMeS about half a minute per scan); substantially
   longer on CPU. The result reports which `device` was used.
 - **Errors**: report and stop; do not retry with modified inputs without asking the user.

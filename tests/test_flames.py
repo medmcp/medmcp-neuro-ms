@@ -134,20 +134,44 @@ def test_no_skull_strip_writes_no_brain(tmp_path: Path) -> None:
     assert len(res["sidecar_paths"]) == 2
 
 
-def test_existing_output_is_not_overwritten(tmp_path: Path) -> None:
-    """An existing mask stops the call before any model work."""
+def test_rerun_replaces_its_outputs_and_an_earlier_strip(tmp_path: Path) -> None:
+    """A re-run replaces the mask, the CSV, a <stem>_desc-hdbet already there and their sidecars."""
     out = tmp_path / "out"
     out.mkdir()
-    (out / "sub-x_FLAIR_label-lesion_desc-flames_mask.nii.gz").write_bytes(b"keep")
+    for name in (
+        "sub-x_FLAIR_label-lesion_desc-flames_mask.nii.gz",
+        "sub-x_FLAIR_desc-hdbet.nii.gz",
+        "sub-x_FLAIR_flames_lesion-stats.csv",
+    ):
+        (out / name).write_bytes(b"old")
+    # A sidecar left by whatever made the earlier strip: replaced, not extended.
+    (out / "sub-x_FLAIR_desc-hdbet.json").write_text('{"Other": "stack"}')
+    res, _ = _run(tmp_path, device="cpu")
+    assert Path(res["lesion_mask_path"]).read_bytes() == b"\x1f\x8bseg"
+    assert Path(res["brain_flair_path"] or "").read_bytes() == b"\x1f\x8bbrain"
+    assert Path(res["lesion_stats_path"]).read_text().startswith("Num_Lesions")
+    brain_record = json.loads((out / "sub-x_FLAIR_desc-hdbet.json").read_text())
+    assert "Other" not in brain_record
+    assert brain_record["GeneratedBy"][0]["Tool"] == "segment_ms_lesions_flair"
+    assert not [p.name for p in out.iterdir() if p.name.endswith(".part")]
+
+
+def test_failed_run_keeps_earlier_outputs(tmp_path: Path) -> None:
+    """A run that fails changes nothing: earlier outputs stay as they were."""
+    out = tmp_path / "out"
+    out.mkdir()
+    mask = out / "sub-x_FLAIR_label-lesion_desc-flames_mask.nii.gz"
+    mask.write_bytes(b"keep")
+    failed = MagicMock(returncode=1, stdout="", stderr="CUDA out of memory")
     with (
-        patch(_ENSURE) as ensure,
-        patch(_RUN) as run,
-        pytest.raises(FileExistsError, match="Not overwriting"),
+        patch(_ENSURE, return_value=tmp_path / "model"),
+        patch(_ENV, return_value={}),
+        patch(_RUN, return_value=failed),
+        pytest.raises(RuntimeError, match="FLAMeS failed"),
     ):
         segment_ms_lesions_flair(_flair(tmp_path), output_dir=out, device="cpu")
-    ensure.assert_not_called()
-    run.assert_not_called()
-    assert (out / "sub-x_FLAIR_label-lesion_desc-flames_mask.nii.gz").read_bytes() == b"keep"
+    assert mask.read_bytes() == b"keep"
+    assert sorted(p.name for p in out.iterdir()) == [mask.name]
 
 
 def test_runner_failure_raises(tmp_path: Path) -> None:
@@ -176,7 +200,7 @@ def test_bad_inputs(tmp_path: Path) -> None:
 
 
 def test_default_places_and_sidecars(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Without output_dir: images beside the FLAIR, the CSV in results/medmcp/neuro-ms/."""
+    """Without output_dir: images beside the FLAIR, the CSV under the case's folders in results/."""
     monkeypatch.setenv("MEDMCP_WORKSPACE", str(tmp_path))
     case = tmp_path / "data" / "patient01"
     case.mkdir(parents=True)
@@ -187,7 +211,7 @@ def test_default_places_and_sidecars(tmp_path: Path, monkeypatch: pytest.MonkeyP
         patch(_RUN, side_effect=_fake_run),
     ):
         res = segment_ms_lesions_flair(flair, device="cpu")
-    results = tmp_path.resolve() / "results" / "medmcp" / "neuro-ms"
+    results = tmp_path.resolve() / "results" / "medmcp" / "neuro-ms" / "data" / "patient01"
     assert (
         Path(res["lesion_mask_path"]) == case / "sub-x_FLAIR_label-lesion_desc-flames_mask.nii.gz"
     )
@@ -215,20 +239,28 @@ def test_default_places_and_sidecars(tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert res["warnings"] == []
 
 
-def test_existing_default_output_is_not_overwritten(
+def test_cases_with_the_same_file_name_do_not_collide(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The no-overwrite check covers the default places too, the CSV in results/ included."""
+    """patient01/FLAIR and patient02/FLAIR get their stats in their own case folders."""
     monkeypatch.setenv("MEDMCP_WORKSPACE", str(tmp_path))
-    results = tmp_path / "results" / "medmcp" / "neuro-ms"
-    results.mkdir(parents=True)
-    (results / "sub-x_FLAIR_flames_lesion-stats.csv").write_text("keep")
-    with (
-        patch(_ENSURE) as ensure,
-        pytest.raises(FileExistsError, match=r"flames_lesion-stats\.csv"),
-    ):
-        segment_ms_lesions_flair(_flair(tmp_path), device="cpu")
-    ensure.assert_not_called()
+    stats: list[Path] = []
+    for case in ("patient01", "patient02"):
+        folder = tmp_path / "BraTS" / case
+        folder.mkdir(parents=True)
+        with (
+            patch(_ENSURE, return_value=tmp_path / "model"),
+            patch(_ENV, return_value={}),
+            patch(_RUN, side_effect=_fake_run),
+        ):
+            res = segment_ms_lesions_flair(_flair(folder), device="cpu")
+        stats.append(Path(res["lesion_stats_path"]))
+    results = tmp_path.resolve() / "results" / "medmcp" / "neuro-ms" / "BraTS"
+    assert stats == [
+        results / "patient01" / "sub-x_FLAIR_flames_lesion-stats.csv",
+        results / "patient02" / "sub-x_FLAIR_flames_lesion-stats.csv",
+    ]
+    assert all(p.is_file() for p in stats)
 
 
 def test_failed_run_leaves_no_folders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

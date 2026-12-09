@@ -238,10 +238,10 @@ def _run_default(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SegmentResu
 
 
 def test_default_places_and_names(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Images beside the FLAIR, the stats CSVs in results/medmcp/neuro-ms/."""
+    """Images beside the FLAIR, the stats CSVs under the case's folders in results/."""
     res = _run_default(tmp_path, monkeypatch)
     case = tmp_path / "data" / "patient01"
-    results = tmp_path.resolve() / "results" / "medmcp" / "neuro-ms"
+    results = tmp_path.resolve() / "results" / "medmcp" / "neuro-ms" / "data" / "patient01"
     assert Path(res["lesion_mask_path"]) == case / "sub-x_FLAIR_label-lesion_desc-lstai_mask.nii.gz"
     assert Path(res["annotated_mask_path"] or "") == case / "sub-x_FLAIR_desc-lstai_dseg.nii.gz"
     assert Path(res["lesion_stats_path"]) == results / "sub-x_FLAIR_lstai_lesion-stats.csv"

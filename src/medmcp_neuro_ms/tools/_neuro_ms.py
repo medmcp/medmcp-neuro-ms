@@ -18,16 +18,34 @@ STACK = "neuro-ms"
 def results_file(what: str, ext: str, source: Path, output_dir: Path | None) -> Path:
     """Where a non-image result of *source* goes, without creating its folder.
 
-    The same place and name as ``_outputs.result_path(STACK, ...)``: *output_dir* when
-    the user named one, else ``results/medmcp/neuro-ms/``, named ``<source stem>_<what>``.
-    For a tool that checks its outputs before it starts and must not leave folders
-    behind when it then fails.
+    The same place and name as ``_outputs.result_path(STACK, what, ext, source=source,
+    output_dir=output_dir)``: *output_dir* when the user named one, else the case's
+    folder under ``results/medmcp/neuro-ms/`` (``…/BraTS/patient01/``), named
+    ``<source stem>_<what>``. For a tool that plans its outputs before it starts and
+    must not leave folders behind when it then fails.
     """
     if output_dir is not None and str(output_dir).strip():
         folder = Path(output_dir).expanduser()
     else:
-        folder = _outputs.results_root() / STACK
+        folder = _outputs.results_root() / STACK / _outputs.case_folder(source)
     return folder / _outputs.result_name(what, ext, source)
+
+
+def place(src: Path, dst: Path) -> None:
+    """Move a finished output into place, replacing an earlier one and its sidecar.
+
+    The file is copied next to *dst* under a hidden name and then renamed, so *dst* is
+    either the old file or the whole new one, never a partial copy. The old sidecar is
+    removed so that the one written next describes only the new file.
+    """
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    part = dst.with_name(f".{dst.name}.part")
+    try:
+        shutil.copyfile(src, part)
+        part.replace(dst)
+    finally:
+        part.unlink(missing_ok=True)
+    _outputs.sidecar_path(dst).unlink(missing_ok=True)
 
 
 def fallback_note(source: Path, written: Path, output_dir: Path | None) -> str | None:
