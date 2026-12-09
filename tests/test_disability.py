@@ -284,6 +284,18 @@ class TestTool:
             ms_disability_events(**kw)
         assert not (tmp_path.parent / "elsewhere.csv").exists()
 
+    def test_default_output_follows_the_file_convention(self, tmp_path: Path) -> None:
+        """No output_path: results/medmcp/neuro-ms/, named after the visits table."""
+        kw = self._kw(tmp_path)
+        del kw["output_path"]
+        result = ms_disability_events(**kw)
+        out = tmp_path / "results" / "medmcp" / "neuro-ms" / "visits_disability-events.csv"
+        assert Path(result["output_path"]) == out and out.is_file()
+        sidecar = json.loads(Path(result["log_path"]).read_text())
+        assert Path(result["log_path"]) == out.with_suffix(".json")
+        assert sidecar["GeneratedBy"][0]["Tool"] == "ms_disability_events"
+        assert sidecar["Sources"][0].endswith("visits.csv")
+
     def test_relative_output_is_refused(self, tmp_path: Path) -> None:
         """Paths are absolute."""
         kw = self._kw(tmp_path)

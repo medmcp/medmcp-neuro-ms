@@ -9,7 +9,7 @@ nothing from the MCP server. It records its life in ``<registry>/<job_id>/``:
 - ``job.log`` -- the job's output (LST-AI's / FLAMeS's console output included).
 - ``stop_requested`` -- written by ``stop_lesion_batch``; the job checks for it.
 
-``<registry>`` is ``<workspace>/.medmcp/neuro-ms/jobs`` (or, when no workspace can be
+``<registry>`` is ``<workspace>/.medmcp-workspace/neuro-ms/jobs`` (or, when no workspace can be
 determined, ``<output_dir>/.medmcp-neuro-ms/jobs``). The status tool reads only these
 files and the per-case records in the output folder, never in-process state, so it
 works from any container that mounts the workspace.
@@ -27,6 +27,7 @@ import time
 from pathlib import Path
 from typing import Any, Literal, cast
 
+from medmcp_neuro_ms import _outputs
 from medmcp_neuro_ms.tools._neuro_ms import workspace_root
 
 JsonDict = dict[str, Any]
@@ -50,7 +51,7 @@ def registry(output_dir: Path) -> Path:
     """Folder holding every job record (see the module docstring)."""
     ws = workspace_root()
     if ws is not None:
-        return ws / ".medmcp" / "neuro-ms" / "jobs"
+        return ws / _outputs.STATE_DIR / "neuro-ms" / "jobs"
     return output_dir / ".medmcp-neuro-ms" / "jobs"
 
 

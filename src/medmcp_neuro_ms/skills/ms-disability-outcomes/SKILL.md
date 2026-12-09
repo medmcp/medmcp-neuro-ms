@@ -60,7 +60,7 @@ removed.
 
 - Never show subject identifiers, dates or row values; counts only.
 - One baseline date per subject: the tool refuses a subject twice in the baseline table.
-- msprog writes its version and every argument it was given to the `.events.json` log;
+- msprog writes its version and every argument it was given to the table's `.json` sidecar;
   cite msprog (Montobbio et al., Mult Scler J 2026, doi:10.1177/13524585261478492) when
   CDA/PIRA/RAW is reported.
 - `cda=True` outside the image (no Rscript) fails with a message saying so; do not try

@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any, Literal, TypedDict
 
-from medmcp_neuro_ms.tools._neuro_ms import resolve_inside, workspace_root
+from medmcp_neuro_ms import _outputs
+from medmcp_neuro_ms.tools._neuro_ms import STACK, resolve_inside, workspace_root
 
 MSPROG_CITATION = (
     "Montobbio N, Bovis F, Hofer L, et al. A community-validated tool for clinical outcome "
@@ -20,8 +20,8 @@ class DisabilityResult(TypedDict):
 
     Attributes:
         output_path: The per-subject ``.csv``.
-        log_path: The JSON record next to it: inputs (with SHA-256), options, msprog
-            version and arguments, counts.
+        log_path: Its ``.json`` sidecar (MedMCP's file convention): sources, tool,
+            options, inputs (with SHA-256), msprog version and arguments, counts.
         subjects: Subjects in the result.
         eligible: Subjects meeting the follow-up rules (``eligible`` = 1).
         milestone_eligible: Of those, below the milestone at baseline (null without one).
@@ -51,10 +51,10 @@ class DisabilityResult(TypedDict):
 
 def ms_disability_events(
     visits_path: str,
-    output_path: str,
     subject_column: str,
     date_column: str,
     edss_column: str,
+    output_path: str | None = None,
     baseline_path: str | None = None,
     baseline_date_column: str | None = None,
     baseline_subject_column: str | None = None,
@@ -142,7 +142,9 @@ def ms_disability_events(
 
     Args:
         visits_path: Absolute path of the visits table (CSV/TSV) in the workspace.
-        output_path: Absolute path of the ``.csv`` to write, in the workspace.
+        output_path: Absolute path of the ``.csv`` to write, in the workspace. Leave
+            empty unless the user names a file: it then goes to
+            ``results/medmcp/neuro-ms/<visits table's folders>/<visits>_disability-events.csv``.
         subject_column: Subject column of the visits table.
         date_column: Visit date column.
         edss_column: EDSS column.
@@ -191,10 +193,14 @@ def ms_disability_events(
     from medmcp_neuro_ms.tools._tables import read_table
 
     ws = workspace_root()
-    out = resolve_inside(output_path, "output_path", ws)
+    if output_path is not None and output_path.strip():
+        out = resolve_inside(output_path, "output_path", ws)
+    else:
+        source = resolve_inside(visits_path, "visits_path", ws)
+        out = _outputs.result_path(STACK, "disability-events", ".csv", source=source, workspace=ws)
     if out.suffix.lower() != ".csv":
         raise ValueError(f"output_path must end in .csv: {out}")
-    log_path = out.with_name(out.name[: -len(".csv")] + ".events.json")
+    log_path = _outputs.sidecar_path(out)
     if not overwrite and (out.exists() or log_path.exists()):
         raise FileExistsError(
             f"{out if out.exists() else log_path} already exists; pass overwrite=True to "
@@ -277,34 +283,38 @@ def ms_disability_events(
             line += "; no relapses table, so no PIRA/RAW"
         tell.append(line)
     tell.extend(run.notes)
-    log = {
-        "tool": "medmcp-neuro-ms ms_disability_events",
-        "output": str(out),
-        "inputs": inputs,
-        "options": {
-            "subject_column": subject_column,
-            "date_column": date_column,
-            "edss_column": edss_column,
-            "baseline_date_column": baseline_date_column,
-            "baseline_subject_column": baseline_subject_column,
-            "baseline_visit": baseline_visit,
-            "baseline_window_days": baseline_window_days,
-            "milestone_edss": milestone_edss,
-            "min_followup_visits": min_followup_visits,
-            "max_gap_days": max_gap_days,
-            "min_followup_days": min_followup_days,
-            "min_visits_apart_days": min_visits_apart_days,
-            "relapse_subject_column": relapse_subject_column,
-            "relapse_date_column": relapse_date_column,
-            "date_format": date_format,
-            "cda": cda,
-        },
-        "msprog": run.msprog,
-        "citation": MSPROG_CITATION if cda else None,
-        "counts": c,
-        "notes": run.notes,
+    options = {
+        "subject_column": subject_column,
+        "date_column": date_column,
+        "edss_column": edss_column,
+        "baseline_date_column": baseline_date_column,
+        "baseline_subject_column": baseline_subject_column,
+        "baseline_visit": baseline_visit,
+        "baseline_window_days": baseline_window_days,
+        "milestone_edss": milestone_edss,
+        "min_followup_visits": min_followup_visits,
+        "max_gap_days": max_gap_days,
+        "min_followup_days": min_followup_days,
+        "min_visits_apart_days": min_visits_apart_days,
+        "relapse_subject_column": relapse_subject_column,
+        "relapse_date_column": relapse_date_column,
+        "date_format": date_format,
+        "cda": cda,
     }
-    log_path.write_text(json.dumps(log, indent=1, default=str))
+    _outputs.write_sidecar(
+        out,
+        stack=STACK,
+        tool="ms_disability_events",
+        sources=[str(i["path"]) for i in inputs],
+        parameters=options,
+        extra={
+            "inputs": inputs,
+            "msprog": run.msprog,
+            "citation": MSPROG_CITATION if cda else None,
+            "counts": c,
+            "notes": run.notes,
+        },
+    )
     return DisabilityResult(
         output_path=str(out),
         log_path=str(log_path),
