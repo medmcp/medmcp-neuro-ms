@@ -15,12 +15,16 @@ mcp = FastMCP("medmcp-neuro-ms")
 # takes no version argument and otherwise reports the mcp library's version.
 mcp._mcp_server.version = __version__  # pyright: ignore[reportPrivateUsage]
 
-# Writes <flair stem>_seg-lst / _lesion_stats (+ annotated map and stats) into output_dir.
+# Writes <flair stem>_label-lesion_desc-lstai_mask (+ _desc-lstai_dseg) beside the FLAIR
+# and its stats CSVs to results/medmcp/neuro-ms/ (or all into output_dir), with sidecars;
+# a re-run replaces its own outputs.
 mcp.add_tool(segment_ms_lesions, **tool_effect("writes_new"))
 mcp.add_tool(list_ms_lesion_regions, **tool_effect("read_only"))
-# Writes <flair stem>_seg-flames / _seg-flames_lesion_stats.csv (+ _desc-brain when it
-# skull-strips) into output_dir, never over an existing file. Without the weights in the
-# image (a local build) it may unpack a placed archive into .medmcp/models/flames.
+# Writes <flair stem>_label-lesion_desc-flames_mask (+ _desc-hdbet when it skull-strips)
+# beside the FLAIR and _flames_lesion-stats.csv to results/medmcp/neuro-ms/ (or all into
+# output_dir), with sidecars, never over an existing file. Without the weights in the
+# image (a local build) it may unpack a placed archive into
+# .medmcp-workspace/models/flames (moved there from .medmcp/models/flames).
 mcp.add_tool(segment_ms_lesions_flair, **tool_effect("writes_new"))
 
 

@@ -68,14 +68,38 @@ so `segment_ms_lesions_flair` is for non-commercial use only. The image build pu
   The hash pin means "the exact bytes the authors published at that revision" — it does
   not make a pickle safe in itself, so do not swap in other weights;
 - the tool looks in `$MEDMCP_FLAMES_DIR` first, then in the image, then in
-  `<workspace>/.medmcp/models/flames/<revision>/` (for a local build without them). Only
+  `<workspace>/.medmcp-workspace/models/flames/<revision>/` (for a local build without
+  them; a cache in the older `<workspace>/.medmcp/models/flames/` is moved there on first
+  use). Only
   that last place is filled at run time: outside a container the tool downloads the
   archive itself; inside MedMCP (`--network none`) it answers with the URL, the hash and
   the path to put the archive at, and the next call verifies and unpacks it.
 
 The annotated map assigns each lesion to one of the four McDonald-criteria regions —
-`Periventricular`, `Juxtacortical`, `Subcortical`, `Infratentorial` — which are the
-rows of the annotated stats CSV (volumes in mm³).
+`Periventricular`, `Juxtacortical`, `Subcortical`, `Infratentorial` (labels 1–4, named
+in its `_dseg.tsv`) — which are the rows of the region stats CSV (volumes in mm³).
+
+## Outputs
+
+Both tools follow MedMCP's file convention
+([NAMING.md](https://github.com/medmcp/medmcp-template/blob/main/NAMING.md)): images
+derived from the FLAIR go beside it, tables go to `<workspace>/results/medmcp/neuro-ms/`,
+and every file gets a `.json` sidecar (`Sources`, `GeneratedBy`, `Parameters`). An
+`output_dir` the user names gets everything, with the same names. With `FLAIR.nii.gz`:
+
+| File | Tool | Where |
+|---|---|---|
+| `FLAIR_label-lesion_desc-lstai_mask.nii.gz` — binary lesion mask | `segment_ms_lesions` | beside the FLAIR |
+| `FLAIR_desc-lstai_dseg.nii.gz` + `FLAIR_desc-lstai_dseg.tsv` — region-annotated map and its label names | `segment_ms_lesions` (`annotate=True`) | beside the FLAIR |
+| `FLAIR_lstai_lesion-stats.csv`, `FLAIR_lstai_region-lesion-stats.csv` | `segment_ms_lesions` | `results/medmcp/neuro-ms/` |
+| `FLAIR_label-lesion_desc-flames_mask.nii.gz` — binary lesion mask | `segment_ms_lesions_flair` | beside the FLAIR |
+| `FLAIR_desc-hdbet.nii.gz` — HD-BET skull-stripped FLAIR | `segment_ms_lesions_flair` (`skull_strip=True`) | beside the FLAIR |
+| `FLAIR_flames_lesion-stats.csv` | `segment_ms_lesions_flair` | `results/medmcp/neuro-ms/` |
+
+A FLAIR in a folder that cannot be written (or outside the workspace) gets its images
+under `results/medmcp/derived/<its folder>/`, and the result's `warnings` says so.
+LST-AI replaces its own outputs on a re-run; FLAMeS refuses to overwrite and asks for
+another `output_dir`.
 
 ## Skill inventory
 

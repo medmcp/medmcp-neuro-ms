@@ -1,45 +1,49 @@
 """Shared internal utilities for medmcp-neuro-ms tools."""
 
 import os
-import re
 import shutil
 import subprocess
 from pathlib import Path
+
+from medmcp_neuro_ms import _outputs
 
 # LST-AI lives in its own venv (its heavy torch/CUDA stack is kept apart from the
 # lightweight mcp wrapper env); the image installs the `lst` CLI here.
 _LST_VENV = Path(os.environ.get("LST_AI_VENV", "/opt/lst-venv"))
 
-# Mount points that are never the workspace: the container's own filesystem, the
-# kernel's pseudo-filesystems, and what the runtime injects (as in medmcp-neuro-core).
-_SYSTEM_MOUNT_PREFIXES: tuple[str, ...] = (
-    "/proc",
-    "/sys",
-    "/dev",
-    "/etc",
-    "/usr",
-    "/lib",
-    "/lib64",
-    "/bin",
-    "/sbin",
-    "/run",
-    "/var/run",
-    "/app",
-    "/opt",
-)
-_PSEUDO_FS: frozenset[str] = frozenset(
-    {"proc", "sysfs", "devpts", "mqueue", "cgroup", "cgroup2", "overlay", "devtmpfs", "nsfs"}
-)
+#: This stack's name in MedMCP's file convention: results go to results/medmcp/neuro-ms/.
+STACK = "neuro-ms"
 
 
-def nii_stem(path: Path) -> str:
-    """Return the NIfTI stem, stripping a .nii.gz or .nii suffix."""
-    name = path.name
-    if name.endswith(".nii.gz"):
-        return name[:-7]
-    if name.endswith(".nii"):
-        return name[:-4]
-    return path.stem
+def results_file(what: str, ext: str, source: Path, output_dir: Path | None) -> Path:
+    """Where a non-image result of *source* goes, without creating its folder.
+
+    The same place and name as ``_outputs.result_path(STACK, ...)``: *output_dir* when
+    the user named one, else ``results/medmcp/neuro-ms/``, named ``<source stem>_<what>``.
+    For a tool that checks its outputs before it starts and must not leave folders
+    behind when it then fails.
+    """
+    if output_dir is not None and str(output_dir).strip():
+        folder = Path(output_dir).expanduser()
+    else:
+        folder = _outputs.results_root() / STACK
+    return folder / _outputs.result_name(what, ext, source)
+
+
+def fallback_note(source: Path, written: Path, output_dir: Path | None) -> str | None:
+    """Say so when an image derivative could not go beside its source.
+
+    The convention sends it to ``results/medmcp/derived/…`` when the source's folder
+    cannot be written (a read-only data drive) or lies outside the workspace.
+    """
+    if output_dir is not None and str(output_dir).strip():
+        return None
+    if written.parent.resolve() == source.parent.resolve():
+        return None
+    return (
+        f"{source.parent} cannot be written (or lies outside the workspace), so the "
+        f"image outputs were written to {written.parent} instead of beside {source.name}."
+    )
 
 
 def find_lst() -> str:
@@ -129,45 +133,3 @@ def lst_subprocess_env() -> dict[str, str]:
 def lst_python() -> str:
     """The Python of the isolated venv that holds torch, nnU-Net, HD-BET and LST-AI."""
     return str(_LST_VENV / "bin" / "python")
-
-
-def detect_workspace_mount(mountinfo: Path = Path("/proc/self/mountinfo")) -> Path | None:
-    """Find the workspace bind mount inside a stack container.
-
-    The core gives a stack container exactly one bind mount (``-v <ws>:<ws>``) and no
-    environment. Returns the single top-level non-system directory mount, or ``None``
-    when there is none or more than one candidate.
-    """
-    try:
-        lines = mountinfo.read_text().splitlines()
-    except OSError:
-        return None
-    candidates: list[str] = []
-    for line in lines:
-        left, sep, right = line.partition(" - ")
-        if not sep:
-            continue
-        fields = left.split()
-        fstype = right.split()[0] if right.split() else ""
-        if len(fields) < 5 or fstype in _PSEUDO_FS:
-            continue
-        mount_point = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), fields[4])
-        if mount_point == "/" or any(
-            mount_point == p or mount_point.startswith(p + "/") for p in _SYSTEM_MOUNT_PREFIXES
-        ):
-            continue
-        if not Path(mount_point).is_dir():
-            continue
-        candidates.append(mount_point.rstrip("/"))
-    top = sorted(
-        {c for c in candidates if not any(c != o and c.startswith(o + "/") for o in candidates)}
-    )
-    return Path(top[0]) if len(top) == 1 else None
-
-
-def workspace_root() -> Path | None:
-    """The workspace: ``MEDMCP_WORKSPACE`` if set, else the container's bind mount."""
-    env = os.environ.get("MEDMCP_WORKSPACE", "").strip()
-    if env:
-        return Path(env).expanduser().resolve()
-    return detect_workspace_mount()

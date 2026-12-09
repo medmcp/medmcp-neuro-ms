@@ -19,18 +19,26 @@ from importlib.resources import files as _pkg_files
 from pathlib import Path
 from typing import Any, TypedDict
 
+from medmcp_neuro_ms import _outputs
 from medmcp_neuro_ms.tools import _flames_weights as weights
 from medmcp_neuro_ms.tools._neuro_ms import (
+    STACK,
+    fallback_note,
     lst_python,
     lst_subprocess_env,
-    nii_stem,
     resolve_device,
+    results_file,
 )
 
 # A skull strip whose brain is outside this range has almost certainly failed (HD-BET
 # on a thick-slice 2D FLAIR can keep a fraction of the brain); adult brains are about
 # 1.0-1.6 L. The FLAMeS authors excluded two MSLesSeg scans for a failed strip.
 _BRAIN_ML_PLAUSIBLE = (700.0, 2200.0)
+
+# The desc- values of this tool's outputs in MedMCP's file convention (NAMING.md): the
+# lesion mask is FLAMeS's, the skull-stripped FLAIR HD-BET's.
+DESC = "flames"
+DESC_STRIP = "hdbet"
 
 CITATION = (
     "Dereskewicz E, La Rosa F, dos Santos Silva J, et al. A Novel Convolutional Neural "
@@ -57,6 +65,7 @@ class FlairSegmentResult(TypedDict):
     lesion_mask_path: str
     lesion_stats_path: str
     brain_flair_path: str | None
+    sidecar_paths: list[str]
     brain_volume_ml: float | None
     warnings: list[str]
     total_lesion_volume_mm3: float
@@ -101,16 +110,26 @@ def segment_ms_lesions_flair(
 
     Args:
         flair_path: Absolute path to the FLAIR image (.nii.gz).
-        output_dir: Directory for outputs. Defaults to flair_path's directory. Existing
-            outputs are never overwritten.
+        output_dir: A folder the user asked for; every output is written into it, with
+            the names below. Leave empty for the default: the images beside the FLAIR,
+            the stats CSV in results/medmcp/neuro-ms/. Existing outputs are never
+            overwritten.
         skull_strip: Run HD-BET on the FLAIR first (default True). False only for a
             FLAIR that is already skull-stripped.
         device: 'auto' (default; GPU if present, else CPU), 'cuda' / 'cuda:N', a GPU id
             ('0', '1', …), or 'cpu'.
 
+    Outputs (MedMCP's file convention), each with a ``.json`` sidecar saying what made it:
+
+    - ``<flair stem>_label-lesion_desc-flames_mask.nii.gz``: the binary lesion mask, in
+      FLAIR space, beside the FLAIR;
+    - ``<flair stem>_desc-hdbet.nii.gz`` (skull_strip=True): the skull-stripped FLAIR,
+      beside the FLAIR;
+    - ``<flair stem>_flames_lesion-stats.csv`` in results/medmcp/neuro-ms/.
+
     Returns:
-        FlairSegmentResult with the mask and stats paths, lesion count, total lesion
-        volume (mm³ and mL), and the exact model revision used.
+        FlairSegmentResult with every path written, lesion count, total lesion volume
+        (mm³ and mL), and the exact model revision used.
 
     Raises:
         FileNotFoundError: If the FLAIR does not exist.
@@ -123,11 +142,15 @@ def segment_ms_lesions_flair(
     if not flair_path.name.endswith(".nii.gz"):
         raise ValueError(f"FLAIR must be a zipped NIfTI (.nii.gz): {flair_path}")
     resolved_device = resolve_device(device)
-    out_dir = output_dir if output_dir is not None else flair_path.parent
-    stem = nii_stem(flair_path)
-    lesion_mask = out_dir / f"{stem}_seg-flames.nii.gz"
-    lesion_stats = out_dir / f"{stem}_seg-flames_lesion_stats.csv"
-    brain_flair = out_dir / f"{stem}_desc-brain.nii.gz" if skull_strip else None
+    # Planned without creating any folder: a failed run leaves nothing behind.
+    images = _outputs.derived_folder(flair_path, output_dir)
+    lesion_mask = images / _outputs.derived_name(
+        flair_path, desc=DESC, label="lesion", suffix="mask"
+    )
+    brain_flair = (
+        images / _outputs.derived_name(flair_path, desc=DESC_STRIP) if skull_strip else None
+    )
+    lesion_stats = results_file(f"{DESC}_lesion-stats", ".csv", flair_path, output_dir)
     existing = [p for p in (lesion_mask, lesion_stats, brain_flair) if p and p.exists()]
     if existing:
         raise FileExistsError(
@@ -172,7 +195,7 @@ def segment_ms_lesions_flair(
             tail = (proc.stderr or proc.stdout).strip()[-2000:]
             raise RuntimeError(f"FLAMeS failed (exit {proc.returncode}): {tail}")
 
-        out_dir.mkdir(parents=True, exist_ok=True)
+        images.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(str(out["seg"]), lesion_mask)
         written_brain: Path | None = None
         if brain_flair is not None and out.get("brain"):
@@ -192,15 +215,51 @@ def segment_ms_lesions_flair(
         )
     count = int(out["lesion_count"])
     volume = float(out["volume_mm3"])
-    # Same columns as LST-AI's lesion_stats.csv, so both tools' stats read alike.
+    # Same columns as LST-AI's lesion stats CSV, so both tools' stats read alike.
+    lesion_stats.parent.mkdir(parents=True, exist_ok=True)
     lesion_stats.write_text(
         f"Num_Lesions,Num_Vox,Lesion_Volume\n{count},{int(out['voxels'])},{volume}\n"
     )
+
+    sources = [flair_path]
+    model_parameters: dict[str, object] = {
+        "method": "FLAMeS",
+        "model_repo": weights.REPO_ID,
+        "model_revision": weights.REVISION,
+        "archive_sha256": weights.ARCHIVE_SHA256,
+        "device": resolved_device,
+        "skull_strip": skull_strip,
+        "lesion_connectivity": 26,
+    }
+    sidecars = [
+        _outputs.write_sidecar(
+            path,
+            stack=STACK,
+            tool="segment_ms_lesions_flair",
+            sources=sources,
+            parameters=model_parameters,
+        )
+        for path in (lesion_mask, lesion_stats)
+    ]
+    if written_brain is not None:
+        sidecars.append(
+            _outputs.write_sidecar(
+                written_brain,
+                stack=STACK,
+                tool="segment_ms_lesions_flair",
+                sources=sources,
+                parameters={"method": "HD-BET", "mode": "accurate", "device": resolved_device},
+            )
+        )
+    note = fallback_note(flair_path, lesion_mask, output_dir)
+    if note:
+        warnings.insert(0, note)
 
     return {
         "lesion_mask_path": str(lesion_mask),
         "lesion_stats_path": str(lesion_stats),
         "brain_flair_path": str(written_brain) if written_brain else None,
+        "sidecar_paths": [str(p) for p in sidecars],
         "brain_volume_ml": brain_volume_ml,
         "warnings": warnings,
         "total_lesion_volume_mm3": round(volume, 2),
@@ -228,7 +287,8 @@ def segment_ms_lesions_flair(
             "  Model:         FLAMeS (FLAIR only), revision <first 12 of model.revision>\n"
             "  Device:        <device>\n"
             "List only the files in lesion_mask_path, lesion_stats_path and (if not null) "
-            "brain_flair_path — nothing else was written. Omit internal keys.\n"
+            "brain_flair_path; each has a .json sidecar (sidecar_paths) saying what made "
+            "it — nothing else was written. Omit internal keys.\n"
             "NEXT ACTION: The mask is in FLAIR space — offer to overlay it on the FLAIR in "
             "the viewer. Say that FLAMeS is a research tool, not for clinical use, and that "
             "its weights are CC BY-NC 4.0 (non-commercial use; cite "

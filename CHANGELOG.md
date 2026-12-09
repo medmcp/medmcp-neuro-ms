@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Outputs follow MedMCP's file convention (`_outputs.py`, copied unchanged from medmcp-template; NAMING.md there). Masks and other images go beside the FLAIR, named `<stem>[_label-X]_desc-<method>[_<suffix>]`; the stats CSVs go to `<workspace>/results/medmcp/neuro-ms/`; every output gets a `.json` sidecar (sources, tool, version, settings). An `output_dir` you name still gets everything, now with the new names. Results also return `sidecar_paths` (and LST-AI `annotated_labels_path` and `warnings`). What each tool produces is unchanged.
+
+  | Before (in `output_dir`, default the FLAIR's folder) | After |
+  |---|---|
+  | `<stem>_seg-lst.nii.gz` | `<stem>_label-lesion_desc-lstai_mask.nii.gz` (beside the FLAIR) |
+  | `<stem>_desc-annotated_seg-lst.nii.gz` | `<stem>_desc-lstai_dseg.nii.gz` + `<stem>_desc-lstai_dseg.tsv` (label names) |
+  | `<stem>_lesion_stats.csv` | `results/medmcp/neuro-ms/<stem>_lstai_lesion-stats.csv` |
+  | `<stem>_annotated_lesion_stats.csv` | `results/medmcp/neuro-ms/<stem>_lstai_region-lesion-stats.csv` |
+  | `<stem>_seg-flames.nii.gz` | `<stem>_label-lesion_desc-flames_mask.nii.gz` (beside the FLAIR) |
+  | `<stem>_desc-brain.nii.gz` | `<stem>_desc-hdbet.nii.gz` (beside the FLAIR) |
+  | `<stem>_seg-flames_lesion_stats.csv` | `results/medmcp/neuro-ms/<stem>_flames_lesion-stats.csv` |
+
+- The FLAMeS weight cache in the workspace moved from `<workspace>/.medmcp/models/flames/` to `<workspace>/.medmcp-workspace/models/flames/`; an existing one is moved on first use. `$MEDMCP_FLAMES_DIR` and the weights in the image still come first.
+
 ## [0.3.0] - 2026-12-07
 
 ### Changed
