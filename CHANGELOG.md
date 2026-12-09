@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-09
+
 ### Changed
 
 - Outputs follow MedMCP's file convention (`_outputs.py`, copied unchanged from medmcp-template; NAMING.md there). Masks and other images go beside the FLAIR, named `<stem>[_label-X]_desc-<method>[_<suffix>]`; the stats CSVs go to `<workspace>/results/medmcp/neuro-ms/` under the FLAIR's own folders (`…/neuro-ms/BraTS/patient01/`), so cases with the same file name do not collide; every output gets a `.json` sidecar (sources, tool, version, settings). An `output_dir` you name still gets everything, now with the new names. Results also return `sidecar_paths` (and LST-AI `annotated_labels_path` and `warnings`). What each tool produces is unchanged.
