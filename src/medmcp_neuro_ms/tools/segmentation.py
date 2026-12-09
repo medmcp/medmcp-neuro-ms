@@ -13,27 +13,33 @@ when a GPU is available; registration (greedy) is CPU either way.
 """
 
 import csv
-import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 from typing import TypedDict
 
+from medmcp_neuro_ms import _outputs
 from medmcp_neuro_ms.tools._neuro_ms import (
+    STACK,
+    fallback_note,
     find_lst,
     lst_subprocess_env,
-    nii_stem,
+    place,
     resolve_device,
 )
 
-# Region labels of the annotated map / annotated_lesion_stats.csv (LST-AI / McDonald).
+# Region labels of the annotated map (value = index + 1) and the rows of the region
+# stats CSV (LST-AI / McDonald).
 _LESION_REGIONS: list[str] = [
     "Periventricular",
     "Juxtacortical",
     "Subcortical",
     "Infratentorial",
 ]
+
+# The desc- value of LST-AI's outputs in MedMCP's file convention (NAMING.md).
+DESC = "lstai"
 
 # Fixed output names LST-AI writes into its --output directory.
 _LST_SEG = "space-flair_seg-lst.nii.gz"
@@ -47,8 +53,11 @@ class SegmentResult(TypedDict):
 
     lesion_mask_path: str
     annotated_mask_path: str | None
+    annotated_labels_path: str | None
     lesion_stats_path: str
     annotated_stats_path: str | None
+    sidecar_paths: list[str]
+    warnings: list[str]
     total_lesion_volume_mm3: float
     lesion_count: int
     region_volumes_mm3: dict[str, float] | None
@@ -114,7 +123,9 @@ def segment_ms_lesions(
     Args:
         t1_path: Absolute path to the T1w image (.nii.gz).
         flair_path: Absolute path to the FLAIR image (.nii.gz), co-registered to the T1w.
-        output_dir: Directory for outputs. Defaults to flair_path's directory.
+        output_dir: A folder the user asked for; every output is written into it, with
+            the names below. Leave empty for the default: the masks beside the FLAIR,
+            the stats CSVs in results/medmcp/neuro-ms/<the FLAIR's folders>/.
         device: 'auto' (default; GPU if present, else CPU), 'cuda' / 'cuda:N', a GPU id
             ('0', '1', …), or 'cpu'.
         already_stripped: Set True only if BOTH inputs are already skull-stripped
@@ -122,9 +133,21 @@ def segment_ms_lesions(
         annotate: Annotate lesions by region (default True). False = binary mask only.
         threads: CPU threads for registration. Default 4.
 
+    Outputs (MedMCP's file convention), each with a ``.json`` sidecar saying what made it;
+    a re-run replaces them:
+
+    - ``<flair stem>_label-lesion_desc-lstai_mask.nii.gz``: the binary lesion mask, in
+      FLAIR space, beside the FLAIR;
+    - ``<flair stem>_desc-lstai_dseg.nii.gz`` (annotate=True): the region-annotated map
+      (1 Periventricular, 2 Juxtacortical, 3 Subcortical, 4 Infratentorial), beside the
+      FLAIR, with ``<flair stem>_desc-lstai_dseg.tsv`` naming its labels;
+    - ``<flair stem>_lstai_lesion-stats.csv`` and (annotate=True)
+      ``<flair stem>_lstai_region-lesion-stats.csv`` in results/medmcp/neuro-ms/, under
+      the FLAIR's folders there (``…/neuro-ms/BraTS/patient01/``).
+
     Returns:
-        SegmentResult with output paths, total lesion volume (mm³) and count, and — when
-        annotate is True — per-region volumes.
+        SegmentResult with every path written, total lesion volume (mm³) and count, and
+        — when annotate is True — per-region volumes.
 
     Raises:
         FileNotFoundError: If an input does not exist.
@@ -139,12 +162,9 @@ def segment_ms_lesions(
 
     lst = find_lst()
     resolved_device = resolve_device(device)
-    out_dir = output_dir if output_dir is not None else flair_path.parent
-    out_dir.mkdir(parents=True, exist_ok=True)
-    stem = nii_stem(flair_path)
 
     # LST-AI writes fixed filenames into --output; run it in a private scratch dir and
-    # surface the results under out_dir with the input stem so repeated runs don't clash.
+    # surface the results under the convention's names, so repeated runs don't clash.
     with tempfile.TemporaryDirectory() as scratch:
         lst_out = Path(scratch) / "out"
         lst_tmp = Path(scratch) / "tmp"
@@ -188,29 +208,65 @@ def segment_ms_lesions(
                 f"LST-AI failed (exit {proc.returncode}): {proc.stderr.strip()[-2000:]}"
             )
 
-        # Surface outputs under out_dir, stem-prefixed.
-        lesion_mask = out_dir / f"{stem}_seg-lst.nii.gz"
-        lesion_stats = out_dir / f"{stem}_lesion_stats.csv"
-        _copy(seg_src, lesion_mask)
-        _copy(stats_src, lesion_stats)
+        # The mask and the annotated map lie on the FLAIR's grid: beside the FLAIR.
+        lesion_mask = _outputs.derived_path(
+            flair_path, desc=DESC, label="lesion", suffix="mask", output_dir=output_dir
+        )
+        lesion_stats = _outputs.result_path(
+            STACK, f"{DESC}_lesion-stats", ".csv", source=flair_path, output_dir=output_dir
+        )
+        place(seg_src, lesion_mask)
+        place(stats_src, lesion_stats)
         lesion_count, total_volume = _parse_total_stats(stats_src)
 
         annotated_mask: Path | None = None
+        annotated_labels: Path | None = None
         annotated_stats: Path | None = None
         region_volumes: dict[str, float] | None = None
         if annotate and (lst_out / _LST_ANNOT).exists():
-            annotated_mask = out_dir / f"{stem}_desc-annotated_seg-lst.nii.gz"
-            _copy(lst_out / _LST_ANNOT, annotated_mask)
+            annotated_mask = _outputs.derived_path(
+                flair_path, desc=DESC, suffix="dseg", output_dir=output_dir
+            )
+            place(lst_out / _LST_ANNOT, annotated_mask)
+            annotated_labels = _outputs.write_label_table(
+                annotated_mask, {i: name for i, name in enumerate(_LESION_REGIONS, start=1)}
+            )
             if (lst_out / _LST_ANNOT_STATS).exists():
-                annotated_stats = out_dir / f"{stem}_annotated_lesion_stats.csv"
-                _copy(lst_out / _LST_ANNOT_STATS, annotated_stats)
+                annotated_stats = _outputs.result_path(
+                    STACK,
+                    f"{DESC}_region-lesion-stats",
+                    ".csv",
+                    source=flair_path,
+                    output_dir=output_dir,
+                )
+                place(lst_out / _LST_ANNOT_STATS, annotated_stats)
                 region_volumes = _parse_region_stats(lst_out / _LST_ANNOT_STATS)
+
+    parameters: dict[str, object] = {
+        "method": "LST-AI",
+        "device": resolved_device,
+        "already_stripped": already_stripped,
+        "annotate": annotate,
+        "threads": threads,
+    }
+    sources = [t1_path, flair_path]
+    sidecars = [
+        _outputs.write_sidecar(
+            path, stack=STACK, tool="segment_ms_lesions", sources=sources, parameters=parameters
+        )
+        for path in (lesion_mask, annotated_mask, lesion_stats, annotated_stats)
+        if path is not None
+    ]
+    note = fallback_note(flair_path, lesion_mask, output_dir)
 
     result: SegmentResult = {
         "lesion_mask_path": str(lesion_mask),
         "annotated_mask_path": str(annotated_mask) if annotated_mask else None,
+        "annotated_labels_path": str(annotated_labels) if annotated_labels else None,
         "lesion_stats_path": str(lesion_stats),
         "annotated_stats_path": str(annotated_stats) if annotated_stats else None,
+        "sidecar_paths": [str(p) for p in sidecars],
+        "warnings": [note] if note else [],
         "total_lesion_volume_mm3": round(total_volume, 2),
         "lesion_count": lesion_count,
         "region_volumes_mm3": (
@@ -221,6 +277,7 @@ def segment_ms_lesions(
         "device": resolved_device,
         "_render": (
             "DISPLAY RULES — follow exactly:\n"
+            "If warnings is not empty, state each warning first, plainly.\n"
             "Report the MS lesion segmentation as a compact key-value list:\n"
             "  Lesion mask:   <lesion_mask_path>\n"
             "  Total volume:  <total_lesion_volume_mm3> mm^3\n"
@@ -249,11 +306,7 @@ def list_ms_lesion_regions() -> RegionListResult:
             "DISPLAY RULES — follow exactly:\n"
             "State that LST-AI annotates lesions into four McDonald-criteria regions: "
             "Periventricular, Juxtacortical, Subcortical, Infratentorial.\n"
-            "These are the rows of the annotated_lesion_stats CSV (volumes in mm^3)."
+            "These are the rows of the region-lesion-stats CSV (volumes in mm^3) and labels 1-4 "
+            "of the annotated map (_desc-lstai_dseg)."
         ),
     }
-
-
-def _copy(src: Path, dst: Path) -> None:
-    """Copy src to dst (small helper to keep the flow readable)."""
-    shutil.copy(src, dst)

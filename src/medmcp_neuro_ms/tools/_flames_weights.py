@@ -8,8 +8,9 @@ Python pickles that nnU-Net loads with ``torch.load(weights_only=False)``: the h
 what makes loading them mean "the exact bytes the authors published at that revision".
 
 Lookup order at run time: ``$MEDMCP_FLAMES_DIR``, then the image's copy, then a cache in
-the workspace (``<workspace>/.medmcp/models/flames/<rev>/``, for a local build or a
-host-native install without the baked copy). Only the workspace cache is ever filled at
+the workspace (``<workspace>/.medmcp-workspace/models/flames/<rev>/``, for a local build
+or a host-native install without the baked copy; moved there from the older
+``<workspace>/.medmcp/models/flames/`` on first use). Only the workspace cache is ever filled at
 run time; inside MedMCP the stack has no network, so the tool then says where to put the
 archive by hand.
 
@@ -61,21 +62,27 @@ class WeightsUnavailableError(RuntimeError):
 def cache_dir() -> Path:
     """Where the weights for the pinned revision live.
 
-    ``$MEDMCP_FLAMES_DIR`` if set; else ``<workspace>/.medmcp/models/flames/<rev>``; else
-    (no workspace, e.g. a host-native development install) ``~/.cache/medmcp-neuro-ms/
-    flames/<rev>``.
+    ``$MEDMCP_FLAMES_DIR`` if set; else ``<workspace>/.medmcp-workspace/models/flames/
+    <rev>`` (MedMCP's workspace state; a ``<workspace>/.medmcp/models/flames`` from before
+    is moved there on first use); else (no workspace, e.g. a host-native development
+    install) ``~/.cache/medmcp-neuro-ms/flames/<rev>``. The folder is not created here.
     """
     override = os.environ.get("MEDMCP_FLAMES_DIR", "").strip()
     if override:
         return Path(override).expanduser()
     # Imported here so the image build can run this file before the package exists.
-    from medmcp_neuro_ms.tools._neuro_ms import workspace_root
+    from medmcp_neuro_ms import _outputs
 
-    ws = workspace_root()
-    base = (
-        ws / ".medmcp" / "models" / "flames"
-        if ws is not None
-        else Path.home() / ".cache" / "medmcp-neuro-ms" / "flames"
+    ws = _outputs.workspace_root()
+    if ws is None:
+        return Path.home() / ".cache" / "medmcp-neuro-ms" / "flames" / REVISION[:12]
+    # create=False: a failed download must leave no (root-owned) folders behind.
+    base = _outputs.state_dir(
+        "models",
+        "flames",
+        legacy=[_outputs.legacy_state("models", "flames")],
+        workspace=ws,
+        create=False,
     )
     return base / REVISION[:12]
 

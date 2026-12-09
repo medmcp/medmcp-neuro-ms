@@ -48,6 +48,24 @@ It reports the mask, lesion **count** and total volume (mm³ and mL). No region 
    breakdown when present. Follow the result's `_render` rules and list only the files the
    result names.
 
+## Where the outputs go
+
+Both tools follow MedMCP's file convention. Leave `output_dir` empty unless the user asks
+for a folder; a folder they name gets every output, with the same names.
+
+| Output | LST-AI (`segment_ms_lesions`) | FLAMeS (`segment_ms_lesions_flair`) |
+|---|---|---|
+| Lesion mask, beside the FLAIR | `<flair>_label-lesion_desc-lstai_mask.nii.gz` | `<flair>_label-lesion_desc-flames_mask.nii.gz` |
+| Region-annotated map, beside the FLAIR | `<flair>_desc-lstai_dseg.nii.gz` (+ `_dseg.tsv` naming labels 1–4) | — |
+| Skull-stripped FLAIR, beside the FLAIR | — | `<flair>_desc-hdbet.nii.gz` (with `skull_strip=True`) |
+| Stats, in `results/medmcp/neuro-ms/<FLAIR's folders>/` | `<flair>_lstai_lesion-stats.csv`, `<flair>_lstai_region-lesion-stats.csv` | `<flair>_flames_lesion-stats.csv` |
+
+`<flair>` is the FLAIR's file name without `.nii.gz`. Every file has a `.json` sidecar
+beside it saying which inputs, tool and settings made it. The two methods never write
+over each other's files. Pass on the paths the result returns; do not build them
+yourself. If the FLAIR's folder cannot be written, the images go to
+`results/medmcp/derived/…` and the result's `warnings` says so.
+
 ## FLAMeS weights
 
 The FLAMeS weights are **CC BY-NC 4.0** (non-commercial). They are built into the image,
@@ -60,8 +78,9 @@ and stop; do not try to download it yourself or to work around the hash check.
 
 With `annotate=True`, lesions are labelled into four McDonald-criteria regions —
 **Periventricular, Juxtacortical, Subcortical, Infratentorial** — written to the
-annotated map and `*_annotated_lesion_stats.csv`. Call `list_ms_lesion_regions()` for
-the exact region names.
+annotated map (`*_desc-lstai_dseg.nii.gz`, labels named in `*_desc-lstai_dseg.tsv`)
+and `*_lstai_region-lesion-stats.csv`. Call `list_ms_lesion_regions()` for the exact
+region names.
 
 ## Gotchas
 
@@ -71,14 +90,19 @@ the exact region names.
   should cite doi:10.1111/jon.70085. Say so when you report a FLAMeS result.
 - **Lesion counts differ by method.** FLAMeS counts 26-connected components, LST-AI
   6-connected ones; compare counts across the two tools with that caveat.
-- **Output is a binary mask in FLAIR space** (`*_seg-lst.nii.gz`, FLAMeS
-  `*_seg-flames.nii.gz`) — offer to overlay it on the FLAIR in the viewer. The annotated map (`*_desc-annotated_seg-lst.nii.gz`) uses
-  labels 1–4 for the four regions.
+- **Output is a binary mask in FLAIR space** (`*_label-lesion_desc-lstai_mask.nii.gz`,
+  FLAMeS `*_label-lesion_desc-flames_mask.nii.gz`) — offer to overlay it on the FLAIR in
+  the viewer. The annotated map (`*_desc-lstai_dseg.nii.gz`) uses labels 1–4 for the four
+  regions.
 - **Lesion load comparisons over time** need consistent acquisition; raw mm³ differences
   between scans can reflect protocol/scanner changes, not true disease change — caveat any
   longitudinal comparison.
-- **No overwrite (FLAMeS).** `segment_ms_lesions_flair` refuses when its output files
-  already exist; ask for another `output_dir` rather than deleting anything.
+- **Re-runs replace.** Running a tool again on the same FLAIR replaces that tool's
+  earlier outputs (same names); FLAMeS with `skull_strip=True` also replaces an existing
+  `<flair>_desc-hdbet.nii.gz` with its own strip. To keep an earlier result, ask the
+  user for another `output_dir` first. If the FLAIR is already stripped (e.g. you have
+  `<flair>_desc-hdbet.nii.gz`), pass it with `skull_strip=False` instead. A failed
+  FLAMeS run changes no files.
 - **Runtime** — minutes on GPU (FLAMeS about half a minute per scan); substantially
   longer on CPU. The result reports which `device` was used.
 - **Errors**: report and stop; do not retry with modified inputs without asking the user.

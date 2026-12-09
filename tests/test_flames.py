@@ -69,9 +69,9 @@ def _run(tmp_path: Path, **kwargs: Any) -> tuple[FlairSegmentResult, MagicMock]:
 
 
 def test_segment_reports_mask_count_and_volume(tmp_path: Path) -> None:
-    """Outputs land stem-prefixed in output_dir; count and volume come from the runner."""
+    """Outputs get the convention's names in output_dir; count and volume come from the runner."""
     res, run = _run(tmp_path, device="cpu")
-    assert Path(res["lesion_mask_path"]).name == "sub-x_FLAIR_seg-flames.nii.gz"
+    assert Path(res["lesion_mask_path"]).name == "sub-x_FLAIR_label-lesion_desc-flames_mask.nii.gz"
     assert Path(res["lesion_mask_path"]).is_file()
     assert res["lesion_count"] == 12
     assert res["total_lesion_volume_mm3"] == 3889.0
@@ -83,6 +83,8 @@ def test_segment_reports_mask_count_and_volume(tmp_path: Path) -> None:
     brain = res["brain_flair_path"]
     assert brain is not None
     assert Path(brain).is_file()
+    assert Path(brain).name == "sub-x_FLAIR_desc-hdbet.nii.gz"
+    assert Path(res["lesion_stats_path"]).name == "sub-x_FLAIR_flames_lesion-stats.csv"
     stats = Path(res["lesion_stats_path"]).read_text().splitlines()
     assert stats == ["Num_Lesions,Num_Vox,Lesion_Volume", "12,4321,3889.0"]
     assert res["model"]["revision"] == weights.REVISION
@@ -123,23 +125,53 @@ def test_no_skull_strip_writes_no_brain(tmp_path: Path) -> None:
     assert res["brain_flair_path"] is None
     assert res["device"] == "1"
     written = sorted(p.name for p in (tmp_path / "out").iterdir())
-    assert written == ["sub-x_FLAIR_seg-flames.nii.gz", "sub-x_FLAIR_seg-flames_lesion_stats.csv"]
+    assert written == [
+        "sub-x_FLAIR_flames_lesion-stats.csv",
+        "sub-x_FLAIR_flames_lesion-stats.json",
+        "sub-x_FLAIR_label-lesion_desc-flames_mask.json",
+        "sub-x_FLAIR_label-lesion_desc-flames_mask.nii.gz",
+    ]
+    assert len(res["sidecar_paths"]) == 2
 
 
-def test_existing_output_is_not_overwritten(tmp_path: Path) -> None:
-    """An existing mask stops the call before any model work."""
+def test_rerun_replaces_its_outputs_and_an_earlier_strip(tmp_path: Path) -> None:
+    """A re-run replaces the mask, the CSV, a <stem>_desc-hdbet already there and their sidecars."""
     out = tmp_path / "out"
     out.mkdir()
-    (out / "sub-x_FLAIR_seg-flames.nii.gz").write_bytes(b"keep")
+    for name in (
+        "sub-x_FLAIR_label-lesion_desc-flames_mask.nii.gz",
+        "sub-x_FLAIR_desc-hdbet.nii.gz",
+        "sub-x_FLAIR_flames_lesion-stats.csv",
+    ):
+        (out / name).write_bytes(b"old")
+    # A sidecar left by whatever made the earlier strip: replaced, not extended.
+    (out / "sub-x_FLAIR_desc-hdbet.json").write_text('{"Other": "stack"}')
+    res, _ = _run(tmp_path, device="cpu")
+    assert Path(res["lesion_mask_path"]).read_bytes() == b"\x1f\x8bseg"
+    assert Path(res["brain_flair_path"] or "").read_bytes() == b"\x1f\x8bbrain"
+    assert Path(res["lesion_stats_path"]).read_text().startswith("Num_Lesions")
+    brain_record = json.loads((out / "sub-x_FLAIR_desc-hdbet.json").read_text())
+    assert "Other" not in brain_record
+    assert brain_record["GeneratedBy"][0]["Tool"] == "segment_ms_lesions_flair"
+    assert not [p.name for p in out.iterdir() if p.name.endswith(".part")]
+
+
+def test_failed_run_keeps_earlier_outputs(tmp_path: Path) -> None:
+    """A run that fails changes nothing: earlier outputs stay as they were."""
+    out = tmp_path / "out"
+    out.mkdir()
+    mask = out / "sub-x_FLAIR_label-lesion_desc-flames_mask.nii.gz"
+    mask.write_bytes(b"keep")
+    failed = MagicMock(returncode=1, stdout="", stderr="CUDA out of memory")
     with (
-        patch(_ENSURE) as ensure,
-        patch(_RUN) as run,
-        pytest.raises(FileExistsError, match="Not overwriting"),
+        patch(_ENSURE, return_value=tmp_path / "model"),
+        patch(_ENV, return_value={}),
+        patch(_RUN, return_value=failed),
+        pytest.raises(RuntimeError, match="FLAMeS failed"),
     ):
         segment_ms_lesions_flair(_flair(tmp_path), output_dir=out, device="cpu")
-    ensure.assert_not_called()
-    run.assert_not_called()
-    assert (out / "sub-x_FLAIR_seg-flames.nii.gz").read_bytes() == b"keep"
+    assert mask.read_bytes() == b"keep"
+    assert sorted(p.name for p in out.iterdir()) == [mask.name]
 
 
 def test_runner_failure_raises(tmp_path: Path) -> None:
@@ -167,6 +199,84 @@ def test_bad_inputs(tmp_path: Path) -> None:
         segment_ms_lesions_flair(_flair(tmp_path), device="tpu")
 
 
+def test_default_places_and_sidecars(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without output_dir: images beside the FLAIR, the CSV under the case's folders in results/."""
+    monkeypatch.setenv("MEDMCP_WORKSPACE", str(tmp_path))
+    case = tmp_path / "data" / "patient01"
+    case.mkdir(parents=True)
+    flair = _flair(case)
+    with (
+        patch(_ENSURE, return_value=tmp_path / "model"),
+        patch(_ENV, return_value={}),
+        patch(_RUN, side_effect=_fake_run),
+    ):
+        res = segment_ms_lesions_flair(flair, device="cpu")
+    results = tmp_path.resolve() / "results" / "medmcp" / "neuro-ms" / "data" / "patient01"
+    assert (
+        Path(res["lesion_mask_path"]) == case / "sub-x_FLAIR_label-lesion_desc-flames_mask.nii.gz"
+    )
+    assert Path(res["brain_flair_path"] or "") == case / "sub-x_FLAIR_desc-hdbet.nii.gz"
+    assert Path(res["lesion_stats_path"]) == results / "sub-x_FLAIR_flames_lesion-stats.csv"
+    assert sorted(p.name for p in case.iterdir()) == [
+        "sub-x_FLAIR.nii.gz",
+        "sub-x_FLAIR_desc-hdbet.json",
+        "sub-x_FLAIR_desc-hdbet.nii.gz",
+        "sub-x_FLAIR_label-lesion_desc-flames_mask.json",
+        "sub-x_FLAIR_label-lesion_desc-flames_mask.nii.gz",
+    ]
+    assert res["sidecar_paths"] == [
+        str(case / "sub-x_FLAIR_label-lesion_desc-flames_mask.json"),
+        str(results / "sub-x_FLAIR_flames_lesion-stats.json"),
+        str(case / "sub-x_FLAIR_desc-hdbet.json"),
+    ]
+    mask_record = json.loads(Path(res["sidecar_paths"][0]).read_text())
+    assert mask_record["Sources"] == [str(flair)]
+    assert mask_record["GeneratedBy"][0]["Tool"] == "segment_ms_lesions_flair"
+    assert mask_record["Parameters"]["model_revision"] == weights.REVISION
+    assert mask_record["Parameters"]["skull_strip"] is True
+    brain_record = json.loads(Path(res["sidecar_paths"][2]).read_text())
+    assert brain_record["Parameters"]["method"] == "HD-BET"
+    assert res["warnings"] == []
+
+
+def test_cases_with_the_same_file_name_do_not_collide(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """patient01/FLAIR and patient02/FLAIR get their stats in their own case folders."""
+    monkeypatch.setenv("MEDMCP_WORKSPACE", str(tmp_path))
+    stats: list[Path] = []
+    for case in ("patient01", "patient02"):
+        folder = tmp_path / "BraTS" / case
+        folder.mkdir(parents=True)
+        with (
+            patch(_ENSURE, return_value=tmp_path / "model"),
+            patch(_ENV, return_value={}),
+            patch(_RUN, side_effect=_fake_run),
+        ):
+            res = segment_ms_lesions_flair(_flair(folder), device="cpu")
+        stats.append(Path(res["lesion_stats_path"]))
+    results = tmp_path.resolve() / "results" / "medmcp" / "neuro-ms" / "BraTS"
+    assert stats == [
+        results / "patient01" / "sub-x_FLAIR_flames_lesion-stats.csv",
+        results / "patient02" / "sub-x_FLAIR_flames_lesion-stats.csv",
+    ]
+    assert all(p.is_file() for p in stats)
+
+
+def test_failed_run_leaves_no_folders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Planning the default paths creates nothing; a failed run leaves no results folder."""
+    monkeypatch.setenv("MEDMCP_WORKSPACE", str(tmp_path))
+    failed = MagicMock(returncode=1, stdout="", stderr="boom")
+    with (
+        patch(_ENSURE, return_value=tmp_path / "model"),
+        patch(_ENV, return_value={}),
+        patch(_RUN, return_value=failed),
+        pytest.raises(RuntimeError, match="FLAMeS failed"),
+    ):
+        segment_ms_lesions_flair(_flair(tmp_path), device="cpu")
+    assert not (tmp_path / "results").exists()
+
+
 # ── weight cache ───────────────────────────────────────────────────────────────
 
 
@@ -188,11 +298,37 @@ def cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def test_cache_dir_is_under_the_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Without an override the weights live in <workspace>/.medmcp/models/flames/<rev>."""
+    """Without an override the weights live in <workspace>/.medmcp-workspace/models/flames/<rev>."""
     monkeypatch.delenv("MEDMCP_FLAMES_DIR", raising=False)
     monkeypatch.setenv("MEDMCP_WORKSPACE", str(tmp_path))
-    expected = tmp_path.resolve() / ".medmcp" / "models" / "flames" / weights.REVISION[:12]
+    expected = (
+        tmp_path.resolve() / ".medmcp-workspace" / "models" / "flames" / weights.REVISION[:12]
+    )
     assert weights.cache_dir() == expected
+    assert not (tmp_path / ".medmcp-workspace").exists(), "looking up must not create it"
+
+
+def test_cache_from_before_is_moved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Weights unpacked in the old <workspace>/.medmcp/models/flames are moved and still used."""
+    old = tmp_path / ".medmcp" / "models" / "flames" / weights.REVISION[:12]
+    _unpacked(old, monkeypatch)
+    monkeypatch.setenv("MEDMCP_WORKSPACE", str(tmp_path))
+    monkeypatch.setattr(weights, "IMAGE_DIR", tmp_path / "no-image")
+    new = tmp_path.resolve() / ".medmcp-workspace" / "models" / "flames" / weights.REVISION[:12]
+    assert weights.ensure_weights(allow_download=False) == new / weights.MODEL_SUBDIR
+    assert (new / weights.MODEL_SUBDIR / "fold_0" / weights.CHECKPOINT).is_file()
+    assert not (tmp_path / ".medmcp" / "models" / "flames").exists()
+
+
+def test_override_wins_over_the_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """$MEDMCP_FLAMES_DIR beats the workspace, and the old cache is then left alone."""
+    old = tmp_path / ".medmcp" / "models" / "flames"
+    old.mkdir(parents=True)
+    monkeypatch.setenv("MEDMCP_WORKSPACE", str(tmp_path))
+    monkeypatch.setenv("MEDMCP_FLAMES_DIR", str(tmp_path / "mine"))
+    assert weights.cache_dir() == tmp_path / "mine"
+    assert old.is_dir()
+    assert not (tmp_path / ".medmcp-workspace").exists()
 
 
 def test_placed_archive_is_verified_unpacked_and_removed(
@@ -312,7 +448,7 @@ def test_offline_download_says_where_to_put_the_archive(cache: Path) -> None:
 
 def test_detect_workspace_mount(tmp_path: Path) -> None:
     """The one non-system bind mount is the workspace."""
-    from medmcp_neuro_ms.tools._neuro_ms import detect_workspace_mount
+    from medmcp_neuro_ms._outputs import detect_workspace_mount
 
     ws = tmp_path / "ws"
     ws.mkdir()

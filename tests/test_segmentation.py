@@ -98,18 +98,22 @@ def test_segment_success_with_annotation(tmp_path: Path) -> None:
     assert regions is not None
     assert regions["Periventricular"] == 3000.0
     assert Path(res["lesion_mask_path"]).exists()
-    assert Path(res["lesion_mask_path"]).name == "sub-x_FLAIR_seg-lst.nii.gz"
+    assert Path(res["lesion_mask_path"]).name == "sub-x_FLAIR_label-lesion_desc-lstai_mask.nii.gz"
     annotated = res["annotated_mask_path"]
     assert annotated is not None
     assert Path(annotated).exists()
+    assert Path(annotated).name == "sub-x_FLAIR_desc-lstai_dseg.nii.gz"
 
 
 def test_segment_only_skips_annotation(tmp_path: Path) -> None:
     """annotate=False passes --segment_only and yields no annotated outputs."""
     res = _run(tmp_path, device="cpu", annotate=False)
     assert res["annotated_mask_path"] is None
+    assert res["annotated_labels_path"] is None
+    assert res["annotated_stats_path"] is None
     assert res["region_volumes_mm3"] is None
     assert res["lesion_count"] == 5
+    assert len(res["sidecar_paths"]) == 2
 
 
 def test_segment_only_passes_flag(tmp_path: Path) -> None:
@@ -214,3 +218,137 @@ def test_unknown_device_is_refused_before_work() -> None:
 
     with pytest.raises(ValueError, match="device must be"):
         resolve_device("tpu")
+
+
+# ── MedMCP's file convention ──────────────────────────────────────────────────
+
+
+def _run_default(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SegmentResult:
+    """Run without output_dir, in a workspace at tmp_path, the inputs in a patient folder."""
+    monkeypatch.setenv("MEDMCP_WORKSPACE", str(tmp_path))
+    case = tmp_path / "data" / "patient01"
+    case.mkdir(parents=True)
+    t1, flair = _make_inputs(case)
+    with (
+        patch(_FIND_LST, return_value="lst"),
+        patch(_LST_ENV, return_value={}),
+        patch(_SUBPROCESS_RUN, side_effect=_mock_lst_run),
+    ):
+        return segment_ms_lesions(t1, flair, device="cpu")
+
+
+def test_default_places_and_names(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Images beside the FLAIR, the stats CSVs under the case's folders in results/."""
+    res = _run_default(tmp_path, monkeypatch)
+    case = tmp_path / "data" / "patient01"
+    results = tmp_path.resolve() / "results" / "medmcp" / "neuro-ms" / "data" / "patient01"
+    assert Path(res["lesion_mask_path"]) == case / "sub-x_FLAIR_label-lesion_desc-lstai_mask.nii.gz"
+    assert Path(res["annotated_mask_path"] or "") == case / "sub-x_FLAIR_desc-lstai_dseg.nii.gz"
+    assert Path(res["lesion_stats_path"]) == results / "sub-x_FLAIR_lstai_lesion-stats.csv"
+    assert (
+        Path(res["annotated_stats_path"] or "")
+        == results / "sub-x_FLAIR_lstai_region-lesion-stats.csv"
+    )
+    assert Path(res["lesion_stats_path"]).read_text() == _STATS
+    assert res["warnings"] == []
+    # Nothing but the outputs and their sidecars lands beside the inputs.
+    assert sorted(p.name for p in case.iterdir()) == [
+        "sub-x_FLAIR.nii.gz",
+        "sub-x_FLAIR_desc-lstai_dseg.json",
+        "sub-x_FLAIR_desc-lstai_dseg.nii.gz",
+        "sub-x_FLAIR_desc-lstai_dseg.tsv",
+        "sub-x_FLAIR_label-lesion_desc-lstai_mask.json",
+        "sub-x_FLAIR_label-lesion_desc-lstai_mask.nii.gz",
+        "sub-x_T1w.nii.gz",
+    ]
+
+
+def test_label_table_names_the_regions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The annotated map gets a BIDS _dseg.tsv with LST-AI's region labels 1-4."""
+    res = _run_default(tmp_path, monkeypatch)
+    table = res["annotated_labels_path"]
+    assert table is not None
+    assert Path(table).name == "sub-x_FLAIR_desc-lstai_dseg.tsv"
+    assert Path(table).read_text().splitlines() == [
+        "index\tname",
+        "1\tPeriventricular",
+        "2\tJuxtacortical",
+        "3\tSubcortical",
+        "4\tInfratentorial",
+    ]
+
+
+def test_sidecars(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every output file has a sidecar naming both inputs, the tool and its settings."""
+    import json
+
+    res = _run_default(tmp_path, monkeypatch)
+    sidecars = [Path(p) for p in res["sidecar_paths"]]
+    assert len(sidecars) == 4
+    outputs = [
+        res["lesion_mask_path"],
+        res["annotated_mask_path"],
+        res["lesion_stats_path"],
+        res["annotated_stats_path"],
+    ]
+    from medmcp_neuro_ms import _outputs
+
+    assert sidecars == [_outputs.sidecar_path(p or "") for p in outputs]
+    record = json.loads(sidecars[0].read_text())
+    assert record["GeneratedBy"][0]["Name"] == "medmcp-neuro-ms"
+    assert record["GeneratedBy"][0]["Tool"] == "segment_ms_lesions"
+    case = tmp_path / "data" / "patient01"
+    assert record["Sources"] == [str(case / "sub-x_T1w.nii.gz"), str(case / "sub-x_FLAIR.nii.gz")]
+    assert record["Parameters"]["method"] == "LST-AI"
+    assert record["Parameters"]["annotate"] is True
+
+
+def test_named_output_dir_takes_everything(tmp_path: Path) -> None:
+    """A folder the user names gets every output, with the convention's names."""
+    res = _run(tmp_path, device="cpu", annotate=True)
+    out = tmp_path / "out"
+    assert sorted(p.name for p in out.iterdir()) == [
+        "sub-x_FLAIR_desc-lstai_dseg.json",
+        "sub-x_FLAIR_desc-lstai_dseg.nii.gz",
+        "sub-x_FLAIR_desc-lstai_dseg.tsv",
+        "sub-x_FLAIR_label-lesion_desc-lstai_mask.json",
+        "sub-x_FLAIR_label-lesion_desc-lstai_mask.nii.gz",
+        "sub-x_FLAIR_lstai_lesion-stats.csv",
+        "sub-x_FLAIR_lstai_lesion-stats.json",
+        "sub-x_FLAIR_lstai_region-lesion-stats.csv",
+        "sub-x_FLAIR_lstai_region-lesion-stats.json",
+    ]
+    assert Path(res["lesion_stats_path"]).parent == out
+
+
+def test_rerun_replaces_its_outputs(tmp_path: Path) -> None:
+    """Running LST-AI again writes the same names again, replacing the old files."""
+    first = _run(tmp_path, device="cpu")
+    Path(first["lesion_mask_path"]).write_bytes(b"old")
+    second = _run(tmp_path, device="cpu")
+    assert second["lesion_mask_path"] == first["lesion_mask_path"]
+    assert Path(second["lesion_mask_path"]).read_bytes() == b"\x1f\x8bseg"
+
+
+def test_read_only_source_folder_falls_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A FLAIR outside the workspace sends the images to results/medmcp/derived/, said so."""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    monkeypatch.setenv("MEDMCP_WORKSPACE", str(ws))
+    elsewhere = tmp_path / "drive"
+    elsewhere.mkdir()
+    t1, flair = _make_inputs(elsewhere)
+    with (
+        patch(_FIND_LST, return_value="lst"),
+        patch(_LST_ENV, return_value={}),
+        patch(_SUBPROCESS_RUN, side_effect=_mock_lst_run),
+    ):
+        res = segment_ms_lesions(t1, flair, device="cpu")
+    mask = Path(res["lesion_mask_path"])
+    assert mask.is_relative_to(ws.resolve() / "results" / "medmcp" / "derived")
+    assert mask.name == "sub-x_FLAIR_label-lesion_desc-lstai_mask.nii.gz"
+    assert len(res["warnings"]) == 1
+    assert "cannot be written" in res["warnings"][0]
+    assert sorted(p.name for p in elsewhere.iterdir()) == ["sub-x_FLAIR.nii.gz", "sub-x_T1w.nii.gz"]
