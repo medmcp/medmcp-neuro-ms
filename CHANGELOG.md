@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `segment_ms_lesions_flair` replaces its own earlier outputs on a re-run, as `segment_ms_lesions` does, including an existing `<stem>_desc-hdbet.nii.gz`; before, it refused when any output existed. Its outputs are put in place only once the run has succeeded, so a failed run changes nothing.
 - The FLAMeS weight cache in the workspace moved from `<workspace>/.medmcp/models/flames/` to `<workspace>/.medmcp-workspace/models/flames/`; an existing one is moved on first use. `$MEDMCP_FLAMES_DIR` and the weights in the image still come first.
 
+### Fixed
+
+- Output names: a source whose name ends in `_` or `-` (dcm2niix's `3000534_.nii.gz`) no longer gives a doubled separator (`3000534__desc-…`); `_outputs.py` from medmcp-template.
+
+
 ## [0.3.0] - 2026-12-07
 
 ### Changed
