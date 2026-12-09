@@ -33,7 +33,8 @@ mcp.add_tool(list_ms_lesion_regions, **tool_effect("read_only"))
 # image (a local build) it may unpack a placed archive into
 # .medmcp-workspace/models/flames (moved there from .medmcp/models/flames).
 mcp.add_tool(segment_ms_lesions_flair, **tool_effect("writes_new"))
-# Writes the per-subject CSV and its .events.json record at output_path (never over an
+# Writes the per-subject CSV and its .json sidecar at output_path, by default to
+# results/medmcp/neuro-ms/<visits folders>/<visits>_disability-events.csv (never over an
 # existing file unless overwrite=True); runs R msprog with Rscript when cda=True.
 mcp.add_tool(ms_disability_events, **tool_effect("writes_new"))
 # A background job (medmcp-neuro-ms-job) writes <output_dir>/<case_id>/ (the masks and

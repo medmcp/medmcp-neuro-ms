@@ -37,9 +37,11 @@ from importlib.resources import files as _pkg_files
 from pathlib import Path
 from typing import Any, Literal
 
+from medmcp_neuro_ms import _outputs
 from medmcp_neuro_ms.tools import _jobs
 from medmcp_neuro_ms.tools._batch import Case, find_cases
 from medmcp_neuro_ms.tools._neuro_ms import (
+    STACK,
     lst_python,
     lst_subprocess_env,
     resolve_device,
@@ -188,7 +190,7 @@ def case_done(case_dir: Path, settings: JsonDict, case: JsonDict) -> bool:
 
 
 def prepare_batch(
-    output_dir: str,
+    output_dir: str | None = None,
     cases_path: str | None = None,
     cases: list[dict[str, Any]] | None = None,
     method: Method = "lst-ai",
@@ -220,7 +222,10 @@ def prepare_batch(
         raise ValueError("threads must be at least 1")
     resolve_device(device)  # refuse an unknown device before anything starts
     ws = workspace_root()
-    out = resolve_inside(output_dir, "output_dir", ws)
+    if output_dir is not None and output_dir.strip():
+        out = resolve_inside(output_dir, "output_dir", ws)
+    else:
+        out = _outputs.results_root(ws) / STACK / f"lesion-batch-{method}"
     if out.exists() and not out.is_dir():
         raise ValueError(f"output_dir {out} exists and is not a folder")
     table = resolve_inside(cases_path, "cases_path", ws) if cases_path else None
@@ -466,6 +471,13 @@ def write_summary(request: JsonDict) -> Path:
                 {k: ("" if row.get(k) is None else row.get(k)) for k in SUMMARY_COLUMNS}
             )
     tmp.replace(path)
+    _outputs.write_sidecar(
+        path,
+        stack=STACK,
+        tool="segment_ms_lesions_batch",
+        sources=[str(c["flair"]) for c in request["cases"]],
+        parameters=dict(request["settings"]),
+    )
     return path
 
 
@@ -522,7 +534,7 @@ def _launch(jdir: Path, arguments: JsonDict) -> subprocess.Popen[bytes]:
 
 
 def segment_ms_lesions_batch(
-    output_dir: str,
+    output_dir: str | None = None,
     cases_path: str | None = None,
     cases: list[dict[str, Any]] | None = None,
     method: Method = "lst-ai",
@@ -568,7 +580,8 @@ def segment_ms_lesions_batch(
     (``n_input_changed``).
 
     Args:
-        output_dir: Folder for the results, in the workspace (absolute path).
+        output_dir: Folder for the results, in the workspace (absolute path). Leave
+            empty unless the user names one: ``results/medmcp/neuro-ms/lesion-batch-<method>/``.
         cases_path: The case list as CSV/TSV (a confirmed selection or one row per case).
         cases: The case list given directly, instead of cases_path.
         method: "lst-ai" (default; T1 + FLAIR) or "flames" (FLAIR only; weights CC

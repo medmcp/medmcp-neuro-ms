@@ -179,6 +179,11 @@ class TestPrepare:
         assert req["problems"][0]["case_id"] == "sub-02"
         assert "not found" in req["problems"][0]["reason"]
 
+    def test_default_output_follows_the_file_convention(self, ws: Path) -> None:
+        """No output_dir: results/medmcp/neuro-ms/lesion-batch-<method>/."""
+        req = prepare_batch(cases_path=str(_table(ws, _five(ws))), method="flames")
+        assert req["output_dir"] == str(ws / "results/medmcp/neuro-ms/lesion-batch-flames")
+
 
 class TestJob:
     """The job itself, a broken case, and a resume."""
@@ -212,7 +217,7 @@ class TestJob:
 
         second = _run_job(ws, args)
         assert second.returncode == 0, second.stderr
-        state = _jobs.read_state(_jobs.job_dir(ws / ".medmcp/neuro-ms/jobs", job_id))
+        state = _jobs.read_state(_jobs.job_dir(ws / ".medmcp-workspace/neuro-ms/jobs", job_id))
         assert state is not None
         assert state["progress"]["skipped"] == 4 and state["progress"]["failed"] == 1
 
@@ -284,7 +289,7 @@ class TestCoreJobId:
 
     def test_unknown_id_lists_the_batch_ids(self, ws: Path) -> None:
         """No match: the error names the batch ids, newest first, at most five."""
-        reg = ws / ".medmcp/neuro-ms/jobs"
+        reg = ws / ".medmcp-workspace/neuro-ms/jobs"
         for i in range(7):
             _jobs.write_json(
                 reg / f"lesions-o{i}-0000000{i}" / _jobs.STATE_FILE,
@@ -317,7 +322,7 @@ class TestInputChanged:
     @staticmethod
     def _progress(ws: Path) -> dict[str, Any]:
         job_id = _jobs.job_id_for(ws / "out")
-        state = _jobs.read_state(_jobs.job_dir(ws / ".medmcp/neuro-ms/jobs", job_id))
+        state = _jobs.read_state(_jobs.job_dir(ws / ".medmcp-workspace/neuro-ms/jobs", job_id))
         assert state is not None
         return dict(state["progress"])
 
